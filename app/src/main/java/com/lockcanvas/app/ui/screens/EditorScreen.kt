@@ -1054,6 +1054,7 @@ private fun ElementInspectorPanel(
                 listOf(
                     "{time}" to "今の時刻",
                     "{date}" to "今日の日付",
+                    "{weekday}" to "曜日",
                     "{battery}" to "電池残量（%）",
                     "{charging_status}" to "充電中かどうか",
                 ).forEach { (token, displayName) ->

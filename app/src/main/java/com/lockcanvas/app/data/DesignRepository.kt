@@ -15,6 +15,7 @@ import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.RuleCondition
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.model.ShapeElement
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -68,37 +69,96 @@ internal fun updateLegacyWeatherFallback(design: CanvasDesign): CanvasDesign {
     return if (elements == design.elements) design else design.copy(elements = elements)
 }
 
+internal fun updateLegacyClockLayout(design: CanvasDesign): CanvasDesign {
+    val clockIds = setOf("min_time", "mono_time", "sunset_time", "ink_time", "koyomi_time", "sora_time", "next_time")
+    val clockPositions = mapOf(
+        "min_time" to 0.510f, "mono_time" to 0.420f, "sunset_time" to 0.358f,
+        "ink_time" to 0.398f, "koyomi_time" to 0.520f, "sora_time" to 0.520f,
+        "next_time" to 0.500f,
+    )
+    val originalPositions = mapOf(
+        "min_card" to 0.525f, "min_date" to 0.445f, "min_battery_bar" to 0.583f,
+        "min_status" to 0.630f, "mono_date" to 0.292f, "mono_divider" to 0.505f,
+        "mono_battery" to 0.548f,
+    )
+    val newPositions = mapOf(
+        "min_card" to 0.795f, "min_date" to 0.758f, "min_battery_bar" to 0.795f,
+        "min_status" to 0.834f, "mono_date" to 0.735f, "mono_divider" to 0.775f,
+        "mono_battery" to 0.815f,
+    )
+    val presetId = design.id in setOf(PresetDesigns.ID_MINIMAL_CLOCK, PresetDesigns.ID_MONO_TYPE,
+        PresetDesigns.ID_SUNSET_GRADIENT, PresetDesigns.ID_PAPER_INK, PresetDesigns.ID_KOYOMI,
+        PresetDesigns.ID_SORAMOYO, PresetDesigns.ID_NEXT_EVENT, PresetDesigns.ID_CYBER_NEON,
+        PresetDesigns.ID_NIGHT_ZEN)
+    if (!presetId) return design
+    // Preserve user-positioned layouts in their entirety.
+    val layoutIsOriginal = design.elements.all { element ->
+        originalPositions[element.id]?.let { it == element.yFraction } ?: true
+    }
+    val elements = design.elements.map { original ->
+        var element = original
+        if (layoutIsOriginal && element.id in originalPositions) {
+            element = element.withPosition(element.xFraction, newPositions.getValue(element.id))
+            if (element is ShapeElement && element.id == "min_card" && element.heightFraction == 0.295f) {
+                element = element.copy(heightFraction = 0.13f)
+            }
+        }
+        if (element is TextElement) {
+            element = when {
+                element.id in clockIds && element.text == "{time}" &&
+                    element.xFraction == 0.5f && element.yFraction == clockPositions[element.id] &&
+                    element.scale == 1f && layoutIsOriginal ->
+                    element.copy(visible = false)
+                element.id == "mono_date" && element.text == "{weekday} · {date}" ->
+                    element.copy(text = "{date}")
+                element.id == "cyber_status" && element.text == "{time}  |  {charging_status}" ->
+                    element.copy(text = "{charging_status}")
+                element.id == "zen_meta" && element.text == "{date} · {time}" ->
+                    element.copy(text = "{date}")
+                else -> element
+            }
+        }
+        element
+    }
+    return if (elements == design.elements) design else design.copy(elements = elements)
+}
+
 private object PresetCatalogMigration : DataMigration<Preferences> {
     private val catalogKey = booleanPreferencesKey("preset_catalog_018_migrated")
     private val weatherKey = booleanPreferencesKey("preset_weather_fallback_migrated")
+    private val clockKey = booleanPreferencesKey("preset_clock_layout_migrated")
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        currentData[catalogKey] != true || currentData[weatherKey] != true
+        currentData[catalogKey] != true || currentData[weatherKey] != true || currentData[clockKey] != true
 
     override suspend fun migrate(currentData: Preferences): Preferences =
         currentData.toMutablePreferences().apply {
             val addPresets = this[catalogKey] != true
             val updateWeather = this[weatherKey] != true
+            val updateClock = this[clockKey] != true
             this[DESIGNS_JSON_KEY]?.let { json ->
                 val saved = runCatching { LockCanvasJson.decodeFromString<List<CanvasDesign>>(json) }
                     .getOrNull()
                 if (saved != null) {
                     val catalog = if (addPresets) addNewPresets(saved) else saved
-                    val migrated = if (updateWeather) catalog.map(::updateLegacyWeatherFallback) else catalog
+                    val weather = if (updateWeather) catalog.map(::updateLegacyWeatherFallback) else catalog
+                    val migrated = if (updateClock) weather.map(::updateLegacyClockLayout) else weather
                     if (migrated != saved) this[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(migrated)
                 }
             }
-            if (updateWeather) {
+            if (updateWeather || updateClock) {
                 this[DRAFT_JSON_KEY]?.let { json ->
                     val draft = runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(json) }.getOrNull()
                     if (draft != null) {
-                        val migrated = updateLegacyWeatherFallback(draft)
+                        val weather = if (updateWeather) updateLegacyWeatherFallback(draft) else draft
+                        val migrated = if (updateClock) updateLegacyClockLayout(weather) else weather
                         if (migrated != draft) this[DRAFT_JSON_KEY] = LockCanvasJson.encodeToString(migrated)
                     }
                 }
             }
             this[catalogKey] = true
             this[weatherKey] = true
+            this[clockKey] = true
         }
 
     override suspend fun cleanUp() = Unit
