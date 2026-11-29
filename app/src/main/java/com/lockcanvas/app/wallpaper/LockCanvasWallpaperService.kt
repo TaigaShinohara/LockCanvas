@@ -11,16 +11,22 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.lockcanvas.app.data.DesignRepository
+import com.lockcanvas.app.data.FeatureSettings
+import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.model.RuleCondition
+import com.lockcanvas.app.model.TextElement
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,22 +58,22 @@ class LockCanvasWallpaperService : WallpaperService() {
         private var surfaceWidth: Int = 0
         private var surfaceHeight: Int = 0
         private var engineVisible: Boolean = false
+        private var registeredLegacyEngine = false
         private var receiversRegistered: Boolean = false
 
         private var animationJob: Job? = null
         private var animationStartNanos: Long = System.nanoTime()
         private var lastColorSignature: ColorSignature? = null
 
-        // Environment state for the 空模様 / 次の予定 presets, refreshed off
-        // the main thread when the wallpaper becomes visible and the cache
-        // is stale. Defaults keep every other preset unaffected.
-        private var envWeatherKind: String = DynamicDataSnapshot.WEATHER_UNKNOWN
-        private var envTempText: String = ""
-        private var envNextEventText: String = "次の予定なし"
-        private var envNextEventStartMs: Long = -1L
-        private var envWeatherFetchedAtMs: Long = 0L
-        private var envEventFetchedAtMs: Long = 0L
-        private var envRefreshRunning: Boolean = false
+        private val featureSettings by lazy { FeatureSettings.getInstance(applicationContext) }
+        private var environmentData = EnvironmentDataProvider.DisplayData()
+        private var calendarJob: Job? = null
+        private var weatherJob: Job? = null
+
+        private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+        private val isInteractive: Boolean get() = powerManager?.isInteractive != false
+        private val chargingAnimation: Boolean
+            get() = batteryState.isCharging && OptionalFeature.CHARGING_ANIMATION in featureSettings.enabled.value
 
         // Gyro parallax state. Smoothed tilt in -1..1; redraws happen only
         // while the tilt is actually changing, so a still phone costs nothing.
@@ -89,8 +95,10 @@ class LockCanvasWallpaperService : WallpaperService() {
                 parallaxY += (targetY - parallaxY) * 0.12f
                 val moved = kotlin.math.abs(parallaxX - prevX) +
                     kotlin.math.abs(parallaxY - prevY)
-                val now = System.currentTimeMillis()
-                if (engineVisible && moved > 0.004f && now - lastParallaxDrawMs >= 33L) {
+                val now = SystemClock.elapsedRealtime()
+                if (engineVisible && animationJob?.isActive != true && moved > 0.004f &&
+                    now - lastParallaxDrawMs >= 33L
+                ) {
                     lastParallaxDrawMs = now
                     drawFrame(currentAnimationTimeSec())
                 }
@@ -114,6 +122,10 @@ class LockCanvasWallpaperService : WallpaperService() {
                         batteryState = batteryState.copy(isCharging = false)
                         refreshStickyBatteryState()
                     }
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
+                        syncTilt()
+                        restartEnvironmentUpdates()
+                    }
                     Intent.ACTION_TIME_TICK,
                     Intent.ACTION_TIME_CHANGED,
                     Intent.ACTION_TIMEZONE_CHANGED,
@@ -131,8 +143,19 @@ class LockCanvasWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            if (!isPreview && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                WallpaperLauncher.onLegacyEngineConnected()
+                registeredLegacyEngine = true
+            }
             refreshStickyBatteryState()
             observeActiveDesign()
+            engineScope.launch {
+                featureSettings.enabled.collect {
+                    syncTilt()
+                    restartEnvironmentUpdates()
+                    if (!syncAnimationLoop()) drawFrame(currentAnimationTimeSec())
+                }
+            }
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
@@ -176,9 +199,9 @@ class LockCanvasWallpaperService : WallpaperService() {
             engineVisible = visible
             if (visible) {
                 registerReceiversIfNeeded()
-                registerTiltIfNeeded()
+                syncTilt()
                 refreshStickyBatteryState()
-                refreshEnvironmentIfStale()
+                restartEnvironmentUpdates()
                 maybeNotifyColorsChanged()
                 val startedLoop = syncAnimationLoop()
                 if (!startedLoop) {
@@ -187,6 +210,15 @@ class LockCanvasWallpaperService : WallpaperService() {
             } else {
                 stopAnimationLoop()
                 unregisterReceiversSafely()
+                unregisterTiltSafely()
+                stopEnvironmentUpdates()
+            }
+        }
+
+        private fun syncTilt() {
+            if (engineVisible && isInteractive && OptionalFeature.TILT in featureSettings.enabled.value) {
+                registerTiltIfNeeded()
+            } else {
                 unregisterTiltSafely()
             }
         }
@@ -208,6 +240,8 @@ class LockCanvasWallpaperService : WallpaperService() {
                 getSystemService(SensorManager::class.java)?.unregisterListener(tiltListener)
             }
             tiltRegistered = false
+            parallaxX = 0f
+            parallaxY = 0f
         }
 
         @RequiresApi(Build.VERSION_CODES.O_MR1)
@@ -229,6 +263,10 @@ class LockCanvasWallpaperService : WallpaperService() {
             unregisterReceiversSafely()
             unregisterTiltSafely()
             engineScope.cancel()
+            if (registeredLegacyEngine) {
+                registeredLegacyEngine = false
+                WallpaperLauncher.onLegacyEngineDisconnected()
+            }
             renderer.clearImageCache()
             super.onDestroy()
         }
@@ -237,6 +275,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             engineScope.launch {
                 repository.activeDesignFlow.collect { design ->
                     activeDesign = design
+                    restartEnvironmentUpdates()
                     maybeNotifyColorsChanged()
                     val startedLoop = syncAnimationLoop()
                     if (engineVisible && !startedLoop) {
@@ -253,6 +292,8 @@ class LockCanvasWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_TIME_TICK)
                 addAction(Intent.ACTION_TIME_CHANGED)
                 addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
             }
@@ -292,10 +333,10 @@ class LockCanvasWallpaperService : WallpaperService() {
 
         private fun shouldAnimateNow(): Boolean =
             WallpaperFramePolicy.shouldRunAnimationLoop(
-                isVisible = engineVisible,
+                isVisible = engineVisible && isInteractive,
                 hasValidSurface = isSurfaceValid,
                 animationStyle = activeDesign.animationStyle,
-            ) || (engineVisible && isSurfaceValid && batteryState.isCharging)
+            ) || (engineVisible && isInteractive && isSurfaceValid && chargingAnimation)
 
         private fun syncAnimationLoop(): Boolean {
             if (!shouldAnimateNow()) {
@@ -309,7 +350,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 while (isActive && shouldAnimateNow()) {
                     drawFrame(currentAnimationTimeSec())
                     val intervalMs = WallpaperFramePolicy.frameIntervalMs(activeDesign.animationStyle)
-                        ?: if (batteryState.isCharging) {
+                        ?: if (chargingAnimation) {
                             WallpaperFramePolicy.ANIMATED_FRAME_INTERVAL_MS
                         } else {
                             break
@@ -328,63 +369,75 @@ class LockCanvasWallpaperService : WallpaperService() {
         private fun currentAnimationTimeSec(): Float {
             if (
                 WallpaperFramePolicy.frameIntervalMs(activeDesign.animationStyle) == null &&
-                !batteryState.isCharging
+                !chargingAnimation
             ) {
                 return 0f
             }
             return ((System.nanoTime() - animationStartNanos) / 1_000_000_000.0).toFloat()
         }
 
-        private fun currentSnapshot(): DynamicDataSnapshot =
+        private fun currentSnapshot(): DynamicDataSnapshot = environmentData.addTo(
             DynamicDataSnapshot.fromSystem(
                 batteryPercent = batteryState.percent,
                 isCharging = batteryState.isCharging,
-                weatherKind = envWeatherKind,
-                weatherTempText = envTempText,
-                nextEventText = envNextEventText,
-                minutesToNextEvent = if (envNextEventStartMs > 0L) {
-                    ((envNextEventStartMs - System.currentTimeMillis()) / 60000L)
-                        .toInt()
-                        .coerceAtLeast(0)
-                } else {
-                    -1
-                },
-            )
+            ),
+            featureSettings.enabled.value,
+            applicationContext,
+        )
 
-        private fun refreshEnvironmentIfStale() {
-            if (envRefreshRunning) return
-            val now = System.currentTimeMillis()
-            val weatherStale = now - envWeatherFetchedAtMs > 30L * 60 * 1000
-            val eventStale = now - envEventFetchedAtMs > 15L * 60 * 1000
-            if (!weatherStale && !eventStale) return
-            envRefreshRunning = true
-            val appContext = applicationContext
-            engineScope.launch(Dispatchers.IO) {
-                try {
-                    if (weatherStale) {
-                        EnvironmentDataProvider.fetchWeather(appContext)?.let { weather ->
-                            envWeatherKind = weather.kind
-                            envTempText = weather.tempText
-                            envWeatherFetchedAtMs = System.currentTimeMillis()
+        private fun stopEnvironmentUpdates() {
+            calendarJob?.cancel()
+            weatherJob?.cancel()
+            environmentData = EnvironmentDataProvider.DisplayData()
+        }
+
+        private fun restartEnvironmentUpdates() {
+            stopEnvironmentUpdates()
+            if (!engineVisible || !isInteractive) return
+            val features = featureSettings.enabled.value
+            val textTemplates = activeDesign.elements.filterIsInstance<TextElement>()
+                .filter { it.dynamicTemplate }.map { it.text }
+            val conditions = activeDesign.rules.filter { it.enabled }.map { it.condition }
+            if (OptionalFeature.WALLPAPER_CALENDAR in features &&
+                (textTemplates.any { "{next_event}" in it || "{countdown}" in it } ||
+                    conditions.any { it is RuleCondition.EventWithin })
+            ) {
+                calendarJob = engineScope.launch {
+                    while (isActive) {
+                        val event = EnvironmentDataProvider.nextEvent(
+                            applicationContext,
+                            OptionalFeature.CALENDAR_TITLES in features,
+                        )
+                        if (event != environmentData.event) {
+                            environmentData = environmentData.copy(event = event)
+                            redrawEnvironment()
                         }
-                    }
-                    if (eventStale) {
-                        EnvironmentDataProvider.fetchNextEvent(appContext)?.let { event ->
-                            envNextEventText = event.text
-                            envNextEventStartMs = event.startMs
-                            envEventFetchedAtMs = System.currentTimeMillis()
-                        }
-                    }
-                } finally {
-                    envRefreshRunning = false
-                }
-                launch(Dispatchers.Main.immediate) {
-                    maybeNotifyColorsChanged()
-                    if (engineVisible && animationJob?.isActive != true) {
-                        drawFrame(currentAnimationTimeSec())
+                        delay(EnvironmentDataProvider.refreshDelay(event))
                     }
                 }
             }
+            if (OptionalFeature.WALLPAPER_WEATHER in features &&
+                (textTemplates.any { "{weather_temp}" in it } || conditions.any { it is RuleCondition.WeatherIs })
+            ) {
+                environmentData = environmentData.copy(
+                    weather = EnvironmentDataProvider.readCachedWeather(applicationContext),
+                )
+                weatherJob = engineScope.launch {
+                    while (isActive) {
+                        val weather = EnvironmentDataProvider.refreshWeather(applicationContext)
+                        if (weather != environmentData.weather) {
+                            environmentData = environmentData.copy(weather = weather)
+                            redrawEnvironment()
+                        }
+                        delay(EnvironmentDataProvider.REFRESH_INTERVAL_MS)
+                    }
+                }
+            }
+        }
+
+        private fun redrawEnvironment() {
+            maybeNotifyColorsChanged()
+            if (animationJob?.isActive != true) drawFrame(currentAnimationTimeSec())
         }
 
         private fun resolveEffectiveDesign(): CanvasDesign =
@@ -406,7 +459,7 @@ class LockCanvasWallpaperService : WallpaperService() {
 
         private fun drawFrame(animationTimeSec: Float) {
             if (!WallpaperFramePolicy.shouldDrawSingleFrame(
-                    isVisible = engineVisible,
+                    isVisible = engineVisible && isInteractive,
                     hasValidSurface = isSurfaceValid,
                     width = surfaceWidth,
                     height = surfaceHeight,
@@ -444,6 +497,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     showSafeAreaGuides = false,
                     parallaxX = parallaxX,
                     parallaxY = parallaxY,
+                    showChargingAnimation = chargingAnimation,
                 )
             } finally {
                 runCatching {

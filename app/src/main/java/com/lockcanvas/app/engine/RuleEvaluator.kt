@@ -42,6 +42,7 @@ object RuleEvaluator {
     ): EffectiveDesign {
         var effectiveBgColor = design.backgroundColorArgb
         var effectiveGradientEnabled = design.backgroundGradientEnabled
+        var tintBackgroundImage = design.tintBackgroundImage
         val effectiveElements = design.elements.toMutableList()
         val matchedIds = mutableListOf<String>()
 
@@ -54,6 +55,7 @@ object RuleEvaluator {
                 is RuleAction.OverrideBackground -> {
                     effectiveBgColor = action.colorArgb
                     effectiveGradientEnabled = false
+                    tintBackgroundImage = true
                 }
                 is RuleAction.OverrideElementText -> {
                     for (i in effectiveElements.indices) {
@@ -78,6 +80,7 @@ object RuleEvaluator {
             backgroundColorArgb = effectiveBgColor,
             backgroundGradientEnabled = effectiveGradientEnabled,
             elements = effectiveElements,
+            tintBackgroundImage = tintBackgroundImage,
         )
         return EffectiveDesign(
             design = effectiveDesign,
