@@ -80,6 +80,7 @@ fun HomeScreen(
     designs: List<CanvasDesign>,
     activeDesignId: String,
     snapshot: DynamicDataSnapshot,
+    chargingAnimationEnabled: Boolean,
     isWallpaperActive: Boolean,
     snackbarHostState: SnackbarHostState,
     onApplyWallpaperClick: () -> Unit,
@@ -172,6 +173,7 @@ fun HomeScreen(
                 DesignThumbnailCard(
                     design = design,
                     snapshot = snapshot,
+                    chargingAnimationEnabled = chargingAnimationEnabled,
                     isActive = isActive,
                     isWallpaperActive = isWallpaperActive,
                     renderer = thumbnailRenderer,
@@ -264,6 +266,7 @@ private fun WallpaperStatusBanner(
 private fun DesignThumbnailCard(
     design: CanvasDesign,
     snapshot: DynamicDataSnapshot,
+    chargingAnimationEnabled: Boolean,
     isActive: Boolean,
     isWallpaperActive: Boolean,
     renderer: CanvasSceneRenderer,
@@ -310,6 +313,7 @@ private fun DesignThumbnailCard(
                             animationTimeSec = 1.2f,
                             selectedElementId = null,
                             showSafeAreaGuides = false,
+                            showChargingAnimation = chargingAnimationEnabled,
                         )
                     }
                 }

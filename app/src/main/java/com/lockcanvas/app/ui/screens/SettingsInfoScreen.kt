@@ -38,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,12 +48,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.model.PresetDesigns
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +70,8 @@ fun SettingsInfoScreen(
     onLaunchWallpaperPicker: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onResetToPresets: () -> Unit,
+    optionalFeatures: Set<OptionalFeature>,
+    onSetOptionalFeature: (OptionalFeature, Boolean) -> Unit,
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -155,7 +165,7 @@ fun SettingsInfoScreen(
             SpecListItem(
                 icon = Icons.Outlined.Wallpaper,
                 headline = "壁紙の設定と反映",
-                supporting = "壁紙に設定したあとは、エディターで「保存」するだけでロック画面にすぐ反映されます",
+                supporting = "エディターの壁紙ボタンで、表示するデザインを選べます。適用中のデザインの編集は、保存すると反映されます",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -173,7 +183,7 @@ fun SettingsInfoScreen(
             SpecListItem(
                 icon = Icons.Outlined.LockClock,
                 headline = "画面が暗いとき（いつも表示）",
-                supporting = "いつも表示（AOD）のときは動きを止めて暗く表示します。ロック画面の上では、タップなどの操作はスマホ側が受け付けます",
+                supporting = "画面が消えている間は描画を停止します。AODの表示はスマホ側の仕様に従います",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -182,13 +192,13 @@ fun SettingsInfoScreen(
             SpecListItem(
                 icon = Icons.Outlined.BatteryChargingFull,
                 headline = "電池にやさしい設計",
-                supporting = "画面が消えているときは描画を止めます。動きのないデザインでは、表示が変わるときだけ更新します",
+                supporting = "静止デザインは時刻や電池残量などの更新時に描画します。傾きや充電時の演出は個別に選べます",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
-            WidgetPermissionSection()
+            OptionalFeatureSection(optionalFeatures, onSetOptionalFeature)
         }
     }
 
@@ -196,7 +206,7 @@ fun SettingsInfoScreen(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("初期状態に戻しますか？") },
-            text = { Text("保存したデザインはすべて削除され、最初のプリセット6種類だけが残ります。あなたが作ったデザインもすべて削除されます。この操作は取り消せません。") },
+            text = { Text("保存したデザインはすべて削除され、初期プリセット ${PresetDesigns.all().size} 種類だけが残ります。あなたが作ったデザインもすべて削除されます。この操作は取り消せません。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -217,46 +227,99 @@ fun SettingsInfoScreen(
 }
 
 @Composable
-private fun WidgetPermissionSection() {
+private fun OptionalFeatureSection(
+    enabled: Set<OptionalFeature>,
+    setEnabled: (OptionalFeature, Boolean) -> Unit,
+) {
     val context = LocalContext.current
-    val widgetPermissions = arrayOf(
-        Manifest.permission.READ_CALENDAR,
-        Manifest.permission.ACCESS_COARSE_LOCATION,
-    )
-    fun allGranted(): Boolean = widgetPermissions.all { permission ->
-        ContextCompat.checkSelfPermission(
-            context,
-            permission,
-        ) == PackageManager.PERMISSION_GRANTED
+    fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    var pendingFeature by rememberSaveable { mutableStateOf<String?>(null) }
+    var calendarGranted by remember { mutableStateOf(hasPermission(Manifest.permission.READ_CALENDAR)) }
+    var locationGranted by remember { mutableStateOf(hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        calendarGranted = hasPermission(Manifest.permission.READ_CALENDAR)
+        locationGranted = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val feature = pendingFeature?.let(OptionalFeature::valueOf)
+        pendingFeature = null
+        if (feature != null && granted) setEnabled(feature, true)
+        calendarGranted = hasPermission(Manifest.permission.READ_CALENDAR)
+        locationGranted = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
-    var granted by remember { mutableStateOf(allGranted()) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        granted = result.values.all { it } || allGranted()
+    fun change(feature: OptionalFeature, on: Boolean, permission: String) {
+        if (!on || hasPermission(permission)) {
+            setEnabled(feature, on)
+        } else {
+            pendingFeature = feature.name
+            launcher.launch(permission)
+        }
     }
 
     SpecListItem(
         icon = Icons.Outlined.Event,
-        headline = "ロック画面ウィジェットの表示",
-        supporting = if (granted) {
-            "許可済みです。ウィジェットに次の予定と天気が表示されます"
-        } else {
-            "ウィジェットに「次の予定」と「天気」を出すには、カレンダーと位置情報の許可が必要です"
+        headline = "予定と天気の表示",
+        supporting = "壁紙とウィジェットそれぞれに表示する情報を選べます。ロック解除前にも表示されます",
+    )
+    FeatureSwitch(
+        label = "壁紙に次の予定を表示",
+        checked = calendarGranted && OptionalFeature.WALLPAPER_CALENDAR in enabled,
+    ) { change(OptionalFeature.WALLPAPER_CALENDAR, it, Manifest.permission.READ_CALENDAR) }
+    FeatureSwitch(
+        label = "ウィジェットに次の予定を表示",
+        checked = calendarGranted && OptionalFeature.WIDGET_CALENDAR in enabled,
+    ) { change(OptionalFeature.WIDGET_CALENDAR, it, Manifest.permission.READ_CALENDAR) }
+    FeatureSwitch(
+        label = "予定のタイトルも表示",
+        description = "オフのときは日時のみ表示します",
+        checked = OptionalFeature.CALENDAR_TITLES in enabled,
+    ) { setEnabled(OptionalFeature.CALENDAR_TITLES, it) }
+
+    Text(
+        text = "天気をオンにすると、アプリ使用中に取得した概算位置を Open-Meteo に送ります。" +
+            "最後に取得した位置は最長24時間、壁紙やウィジェットの天気更新に使います。",
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+    FeatureSwitch(
+        label = "壁紙に天気を表示",
+        checked = locationGranted && OptionalFeature.WALLPAPER_WEATHER in enabled,
+    ) { change(OptionalFeature.WALLPAPER_WEATHER, it, Manifest.permission.ACCESS_COARSE_LOCATION) }
+    FeatureSwitch(
+        label = "ウィジェットに天気を表示",
+        checked = locationGranted && OptionalFeature.WIDGET_WEATHER in enabled,
+    ) { change(OptionalFeature.WIDGET_WEATHER, it, Manifest.permission.ACCESS_COARSE_LOCATION) }
+
+    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+    FeatureSwitch("傾きに合わせて壁紙を動かす", OptionalFeature.TILT in enabled) {
+        setEnabled(OptionalFeature.TILT, it)
+    }
+    FeatureSwitch("充電中にアニメーションを表示", OptionalFeature.CHARGING_ANIMATION in enabled) {
+        setEnabled(OptionalFeature.CHARGING_ANIMATION, it)
+    }
+}
+
+@Composable
+private fun FeatureSwitch(
+    label: String,
+    checked: Boolean,
+    description: String? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(label) },
+        supportingContent = description?.let { { Text(it) } },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.semantics { contentDescription = label },
+            )
         },
     )
-    if (!granted) {
-        FilledTonalButton(
-            onClick = { launcher.launch(widgetPermissions) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .height(44.dp),
-        ) {
-            Text("予定と天気の表示を許可する")
-        }
-    }
 }
 
 @Composable

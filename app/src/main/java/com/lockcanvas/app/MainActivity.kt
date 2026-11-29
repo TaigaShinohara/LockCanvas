@@ -1,6 +1,9 @@
 package com.lockcanvas.app
 
+import android.app.Activity
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,10 +19,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.ui.LockCanvasViewModel
 import com.lockcanvas.app.ui.ScreenRoute
 import com.lockcanvas.app.ui.onboarding.OnboardingScreen
@@ -27,6 +34,7 @@ import com.lockcanvas.app.ui.screens.EditorScreen
 import com.lockcanvas.app.ui.screens.HomeScreen
 import com.lockcanvas.app.ui.screens.SettingsInfoScreen
 import com.lockcanvas.app.ui.theme.LockCanvasTheme
+import com.lockcanvas.app.wallpaper.WallpaperLauncher
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,16 +60,30 @@ fun LockCanvasApp(
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val liveSnapshot by viewModel.liveSnapshot.collectAsStateWithLifecycle()
     val isWallpaperActive by viewModel.isWallpaperActive.collectAsStateWithLifecycle()
+    val optionalFeatures by viewModel.optionalFeatures.collectAsStateWithLifecycle()
+    val chargingAnimation = OptionalFeature.CHARGING_ANIMATION in optionalFeatures
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    LaunchedEffect(viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.refreshWhileForeground()
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showWallpaperGuideDialog by remember { mutableStateOf(false) }
 
-    val requestWallpaperPicker: () -> Unit = {
-        if (isWallpaperActive) {
-            viewModel.launchLiveWallpaperPicker()
-        } else {
-            showWallpaperGuideDialog = true
+    val context = LocalContext.current
+    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.wallpaperPickerFinished(it.resultCode == Activity.RESULT_OK)
+    }
+    val launchWallpaperPicker: () -> Unit = {
+        if (!WallpaperLauncher.launchLiveWallpaperPicker(context) { wallpaperPicker.launch(it) }) {
+            viewModel.wallpaperPickerUnavailable()
         }
+    }
+    val requestWallpaperPicker: () -> Unit = {
+        if (isWallpaperActive) launchWallpaperPicker() else showWallpaperGuideDialog = true
     }
 
     LaunchedEffect(viewModel) {
@@ -95,8 +117,7 @@ fun LockCanvasApp(
             initialGoal = onboardingGoal,
             liveSnapshot = liveSnapshot,
             onCompleteToWallpaper = { goal ->
-                viewModel.completeOnboardingToWallpaper(goal)
-                requestWallpaperPicker()
+                viewModel.completeOnboardingToWallpaper(goal, requestWallpaperPicker)
             },
             onTryLater = { goal ->
                 viewModel.completeOnboardingLater(goal, isSkip = false)
@@ -110,6 +131,7 @@ fun LockCanvasApp(
             designs = designs,
             activeDesignId = activeDesignId,
             snapshot = liveSnapshot,
+            chargingAnimationEnabled = chargingAnimation,
             isWallpaperActive = isWallpaperActive,
             snackbarHostState = snackbarHostState,
             onApplyWallpaperClick = requestWallpaperPicker,
@@ -123,12 +145,13 @@ fun LockCanvasApp(
 
         ScreenRoute.Editor -> EditorScreen(
             state = editorState,
+            chargingAnimationEnabled = chargingAnimation,
             liveSnapshot = liveSnapshot,
             snackbarHostState = snackbarHostState,
-            isWallpaperActive = isWallpaperActive,
-            onApplyWallpaperClick = requestWallpaperPicker,
+            onApplyWallpaperClick = { viewModel.applyCurrentDesign(requestWallpaperPicker) },
             onBack = { viewModel.openHome() },
-            onSaveAndApply = { viewModel.saveAndApplyCurrentDesign() },
+            onSave = { viewModel.saveCurrentDesign() },
+            onSaveAndExit = { viewModel.saveCurrentDesign(exitEditor = true) },
             onRenameDesign = { name -> viewModel.renameDesign(name) },
             onUndo = { viewModel.undo() },
             onRedo = { viewModel.redo() },
@@ -149,6 +172,7 @@ fun LockCanvasApp(
             onUpdateElement = { id, recordHistory, transform ->
                 viewModel.updateSelectedElement(id, recordHistory, transform)
             },
+            onFinishInspectorEdit = viewModel::finishInspectorEdit,
             onDuplicateElement = { id -> viewModel.duplicateElement(id) },
             onDeleteElement = { id -> viewModel.deleteElement(id) },
             onToggleVisibility = { id -> viewModel.toggleElementVisibility(id) },
@@ -172,6 +196,8 @@ fun LockCanvasApp(
             onLaunchWallpaperPicker = requestWallpaperPicker,
             onReplayOnboarding = { viewModel.openOnboardingReplay() },
             onResetToPresets = { viewModel.resetToPresets() },
+            optionalFeatures = optionalFeatures,
+            onSetOptionalFeature = viewModel::setOptionalFeature,
         )
     }
 
@@ -186,7 +212,7 @@ fun LockCanvasApp(
                 TextButton(
                     onClick = {
                         showWallpaperGuideDialog = false
-                        viewModel.launchLiveWallpaperPicker()
+                        launchWallpaperPicker()
                     },
                 ) {
                     Text("設定画面を開く")

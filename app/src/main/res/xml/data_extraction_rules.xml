@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="canvas_images/" />
+        <exclude domain="sharedpref" path="widget_state.xml" />
+        <exclude domain="sharedpref" path="environment_cache.xml" />
+        <exclude domain="sharedpref" path="optional_features.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="canvas_images/" />
+        <exclude domain="sharedpref" path="widget_state.xml" />
+        <exclude domain="sharedpref" path="environment_cache.xml" />
+        <exclude domain="sharedpref" path="optional_features.xml" />
+    </device-transfer>
+</data-extraction-rules>

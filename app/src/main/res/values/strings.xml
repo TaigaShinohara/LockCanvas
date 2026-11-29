@@ -3,6 +3,15 @@
     <string name="app_name">LockCanvas</string>
     <string name="wallpaper_label">LockCanvas Live Wallpaper</string>
     <string name="wallpaper_description">Dynamic lock-screen &amp; home-screen canvas powered by live battery, time, and custom rules.</string>
-    <string name="widget_label">LockCanvas コントロール</string>
-    <string name="widget_description">時計・電池・ライトボタンを置ける、ロック画面対応ウィジェット。</string>
+    <string name="widget_label">LockCanvas Controls</string>
+    <string name="widget_description">Clock, battery and tools for the home or lock screen.</string>
+    <string name="event_none">No upcoming event</string>
+    <string name="event_disabled">Calendar off</string>
+    <string name="event_all_day">%1$s All day</string>
+    <string name="weather_unavailable">Weather unavailable</string>
+    <string name="weather_disabled">Weather off</string>
+    <string name="weather_clear">Clear</string>
+    <string name="weather_cloudy">Cloudy</string>
+    <string name="weather_rain">Rain</string>
+    <string name="weather_snow">Snow</string>
 </resources>

@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -145,12 +146,13 @@ import kotlin.math.roundToInt
 @Composable
 fun EditorScreen(
     state: EditorUiState,
+    chargingAnimationEnabled: Boolean,
     liveSnapshot: DynamicDataSnapshot,
     snackbarHostState: SnackbarHostState,
-    isWallpaperActive: Boolean,
     onApplyWallpaperClick: () -> Unit,
     onBack: () -> Unit,
-    onSaveAndApply: () -> Unit,
+    onSave: () -> Unit,
+    onSaveAndExit: () -> Unit,
     onRenameDesign: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -167,6 +169,7 @@ fun EditorScreen(
     onAddShape: (ShapeType) -> Unit,
     onImportImage: (Uri, String?) -> Unit,
     onUpdateElement: (String, Boolean, (CanvasElement) -> CanvasElement) -> Unit,
+    onFinishInspectorEdit: () -> Unit,
     onDuplicateElement: (String) -> Unit,
     onDeleteElement: (String) -> Unit,
     onToggleVisibility: (String) -> Unit,
@@ -200,8 +203,9 @@ fun EditorScreen(
     }
 
     var animationTimeSec by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(state.design.animationStyle) {
-        if (state.design.animationStyle == AnimationStyle.NONE) {
+    val showChargingAnimation = chargingAnimationEnabled && effectiveSnapshot.isCharging
+    LaunchedEffect(state.design.animationStyle, showChargingAnimation) {
+        if (state.design.animationStyle == AnimationStyle.NONE && !showChargingAnimation) {
             animationTimeSec = 0f
             return@LaunchedEffect
         }
@@ -311,21 +315,14 @@ fun EditorScreen(
                             },
                         )
                     }
-                    if (!isWallpaperActive) {
-                        Button(
-                            onClick = onApplyWallpaperClick,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 38.dp),
-                        ) {
-                            Text("ロック画面に設定", style = MaterialTheme.typography.labelLarge)
-                        }
+                    IconButton(onClick = onApplyWallpaperClick) {
+                        Icon(
+                            imageVector = Icons.Outlined.Wallpaper,
+                            contentDescription = "ロック画面に設定",
+                        )
                     }
                     Button(
-                        onClick = onSaveAndApply,
+                        onClick = onSave,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -366,6 +363,7 @@ fun EditorScreen(
                     state = state,
                     snapshot = effectiveSnapshot,
                     animationTimeSec = animationTimeSec,
+                    showChargingAnimation = showChargingAnimation,
                     renderer = renderer,
                     onSelectElement = onSelectElement,
                     onBeginGesture = onBeginGesture,
@@ -500,6 +498,7 @@ fun EditorScreen(
                                 EditorToolTab.EDIT -> ElementInspectorPanel(
                                     element = state.selectedElement,
                                     onUpdateElement = onUpdateElement,
+                                    onFinishInspectorEdit = onFinishInspectorEdit,
                                     onReplaceImage = { elementId ->
                                         pendingReplaceImageElementId = elementId
                                         photoPickerLauncher.launch(
@@ -633,8 +632,7 @@ fun EditorScreen(
                 TextButton(
                     onClick = {
                         showUnsavedDialog = false
-                        onSaveAndApply()
-                        onBack()
+                        onSaveAndExit()
                     },
                 ) {
                     Text("保存して戻る")
@@ -675,6 +673,7 @@ private fun InteractiveCanvasStage(
     state: EditorUiState,
     snapshot: DynamicDataSnapshot,
     animationTimeSec: Float,
+    showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
     onSelectElement: (String?) -> Unit,
     onBeginGesture: () -> Unit,
@@ -783,6 +782,7 @@ private fun InteractiveCanvasStage(
                     animationTimeSec = animationTimeSec,
                     selectedElementId = state.selectedElementId,
                     showSafeAreaGuides = state.showSafeAreaGuides,
+                    showChargingAnimation = showChargingAnimation,
                 )
             }
 
@@ -990,6 +990,7 @@ private fun QuickAddTile(
 private fun ElementInspectorPanel(
     element: CanvasElement?,
     onUpdateElement: (String, Boolean, (CanvasElement) -> CanvasElement) -> Unit,
+    onFinishInspectorEdit: () -> Unit,
     onReplaceImage: (String) -> Unit,
     onBringForward: (String) -> Unit,
     onSendBackward: (String) -> Unit,
@@ -1100,6 +1101,7 @@ private fun ElementInspectorPanel(
                 valueText = "${element.fontSizeSp.roundToInt()}sp",
                 value = element.fontSizeSp,
                 valueRange = 10f..72f,
+                onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { sp ->
                     onUpdateElement(element.id, false) { el ->
                         if (el is TextElement) el.copy(fontSizeSp = sp) else el
@@ -1198,6 +1200,7 @@ private fun ElementInspectorPanel(
                 valueText = "${(element.widthFraction * 100).roundToInt()}%",
                 value = element.widthFraction,
                 valueRange = 0.12f..0.95f,
+                onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { w ->
                     onUpdateElement(element.id, false) { el ->
                         if (el is ShapeElement) el.copy(widthFraction = w) else el
@@ -1209,6 +1212,7 @@ private fun ElementInspectorPanel(
                 valueText = "${(element.heightFraction * 100).roundToInt()}%",
                 value = element.heightFraction,
                 valueRange = 0.03f..0.60f,
+                onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { h ->
                     onUpdateElement(element.id, false) { el ->
                         if (el is ShapeElement) el.copy(heightFraction = h) else el
@@ -1252,6 +1256,7 @@ private fun ElementInspectorPanel(
                 valueText = "${element.cornerRadiusDp.roundToInt()}dp",
                 value = element.cornerRadiusDp,
                 valueRange = 0f..48f,
+                onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { r ->
                     onUpdateElement(element.id, false) { el ->
                         if (el is ImageElement) el.copy(cornerRadiusDp = r) else el
@@ -1267,6 +1272,7 @@ private fun ElementInspectorPanel(
         valueText = "${(element.scale * 100).roundToInt()}%",
         value = element.scale,
         valueRange = 0.4f..2.5f,
+        onValueChangeFinished = onFinishInspectorEdit,
         onValueChange = { sc ->
             onUpdateElement(element.id, false) { it.withTransform(scale = sc) }
         },
@@ -1276,6 +1282,7 @@ private fun ElementInspectorPanel(
         valueText = "${element.rotationDegrees.roundToInt()}°",
         value = element.rotationDegrees,
         valueRange = -180f..180f,
+        onValueChangeFinished = onFinishInspectorEdit,
         onValueChange = { rot ->
             onUpdateElement(element.id, false) { it.withTransform(rotationDegrees = rot) }
         },
@@ -1285,6 +1292,7 @@ private fun ElementInspectorPanel(
         valueText = "${(element.alpha * 100).roundToInt()}%",
         value = element.alpha,
         valueRange = 0.1f..1.0f,
+        onValueChangeFinished = onFinishInspectorEdit,
         onValueChange = { a ->
             onUpdateElement(element.id, false) { it.withTransform(alpha = a) }
         },
@@ -1831,6 +1839,7 @@ private fun LabeledSlider(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     Column {
         Row(
@@ -1843,6 +1852,7 @@ private fun LabeledSlider(
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             modifier = Modifier.height(30.dp),
         )

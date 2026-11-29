@@ -1,6 +1,10 @@
 package com.lockcanvas.app.widget
 
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -15,7 +19,14 @@ import android.provider.MediaStore
 import android.widget.RemoteViews
 import com.lockcanvas.app.MainActivity
 import com.lockcanvas.app.R
-import java.util.concurrent.Executors
+import com.lockcanvas.app.data.FeatureSettings
+import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Widget that can live on the Android 16 lock screen (widgetCategory=keyguard)
@@ -28,21 +39,10 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { updateWidget(context, manager, it) }
+        scheduleRefresh(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
-            // Refresh calendar/weather off the main thread, then re-render.
-            val pendingResult = goAsync()
-            refreshExecutor.execute {
-                try {
-                    refreshData(context)
-                    pushAllWidgets(context)
-                } finally {
-                    pendingResult.finish()
-                }
-            }
-        }
         super.onReceive(context, intent)
         if (intent.action == ACTION_TOGGLE_TORCH) {
             toggleTorch(context)
@@ -50,64 +50,82 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onDisabled(context: Context) {
+        context.getSystemService(JobScheduler::class.java)?.cancel(REFRESH_JOB_ID)
+        nextEvent = null
+    }
+
     companion object {
-        const val ACTION_TOGGLE_TORCH = "com.lockcanvas.app.action.TOGGLE_TORCH"
-        private const val PREFS = "widget_state"
-        private const val KEY_TORCH = "torch_on"
-        private const val KEY_EVENT = "next_event_text"
-        private const val KEY_WEATHER = "weather_text"
-        private const val KEY_WEATHER_AT = "weather_fetched_at"
-        private const val WEATHER_TTL_MS = 30L * 60 * 1000
+        private const val ACTION_TOGGLE_TORCH = "com.lockcanvas.app.action.TOGGLE_TORCH"
+        private const val REFRESH_JOB_ID = 129
+        private var torchEnabled = false
+        private var torchCallback: CameraManager.TorchCallback? = null
+        internal var nextEvent: EnvironmentDataProvider.NextEvent? = null
 
-        private val refreshExecutor = Executors.newSingleThreadExecutor()
-
-        fun pushAllWidgets(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(
+        private fun widgetIds(context: Context): IntArray =
+            AppWidgetManager.getInstance(context).getAppWidgetIds(
                 ComponentName(context, LockCanvasWidgetProvider::class.java),
             )
-            ids.forEach { updateWidget(context, manager, it) }
+
+        internal fun refreshWidgets(context: Context, clearEvent: Boolean = false) {
+            if (clearEvent) nextEvent = null
+            pushAllWidgets(context)
+            scheduleRefresh(context)
         }
 
-        /** Fetches the next event and (if stale) the weather into the cache. */
-        fun refreshData(context: Context) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val editor = prefs.edit()
-            LockCanvasWidgetData.fetchNextEventText(context)?.let {
-                editor.putString(KEY_EVENT, it)
+        internal fun pushAllWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            widgetIds(context).forEach { updateWidget(context, manager, it) }
+        }
+
+        internal fun scheduleRefresh(context: Context, delayMs: Long = 0L) {
+            val features = FeatureSettings.getInstance(context).enabled.value
+            if (widgetIds(context).isEmpty() ||
+                (OptionalFeature.WIDGET_CALENDAR !in features && OptionalFeature.WIDGET_WEATHER !in features)
+            ) {
+                context.getSystemService(JobScheduler::class.java)?.cancel(REFRESH_JOB_ID)
+                return
             }
-            val weatherAge = System.currentTimeMillis() -
-                prefs.getLong(KEY_WEATHER_AT, 0L)
-            if (weatherAge > WEATHER_TTL_MS) {
-                LockCanvasWidgetData.fetchWeatherText(context)?.let {
-                    editor.putString(KEY_WEATHER, it)
-                    editor.putLong(KEY_WEATHER_AT, System.currentTimeMillis())
-                }
-            }
-            editor.apply()
+
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            val job = JobInfo.Builder(REFRESH_JOB_ID, ComponentName(context, WidgetRefreshService::class.java))
+                .setMinimumLatency(delayMs)
+                .setOverrideDeadline(delayMs + 15_000L)
+                .build()
+            scheduler.schedule(job)
         }
 
-        fun isTorchOn(context: Context): Boolean =
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_TORCH, false)
-
-        private fun setTorchOn(context: Context, on: Boolean) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_TORCH, on).apply()
-        }
-
-        fun toggleTorch(context: Context) {
-            val cameraManager = context.getSystemService(CameraManager::class.java) ?: return
+        private fun toggleTorch(context: Context) {
+            val manager = context.getSystemService(CameraManager::class.java) ?: return
             try {
-                val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
-                    cameraManager.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val id = manager.cameraIdList.firstOrNull {
+                    manager.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
                 } ?: return
-                val next = !isTorchOn(context)
-                cameraManager.setTorchMode(cameraId, next)
-                setTorchOn(context, next)
-            } catch (e: Exception) {
-                // Camera busy or torch unavailable: leave the state unchanged.
+                if (torchCallback == null) {
+                    val appContext = context.applicationContext
+                    val callback = object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                            if (cameraId == id && torchEnabled != enabled) {
+                                torchEnabled = enabled
+                                pushAllWidgets(appContext)
+                            }
+                        }
+
+                        override fun onTorchModeUnavailable(cameraId: String) {
+                            onTorchModeChanged(cameraId, false)
+                        }
+                    }
+                    manager.registerTorchCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+                    torchCallback = callback
+                }
+                manager.setTorchMode(id, !torchEnabled)
+                torchEnabled = !torchEnabled
+            } catch (_: android.hardware.camera2.CameraAccessException) {
+                // The camera can temporarily own the flash.
+            } catch (_: SecurityException) {
+                // Some devices restrict the torch while the app is in the background.
+            } catch (_: IllegalArgumentException) {
+                // Cameras can disappear while the widget is in use.
             }
         }
 
@@ -130,16 +148,38 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(
                 R.id.widget_torch_button,
-                if (isTorchOn(context)) "ライト ON" else "ライト OFF",
+                if (torchEnabled) "ライト ON" else "ライト OFF",
             )
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val features = FeatureSettings.getInstance(context).enabled.value
+            val event = nextEvent?.takeIf {
+                it.startsAt > System.currentTimeMillis() &&
+                    OptionalFeature.WIDGET_CALENDAR in features &&
+                    EnvironmentDataProvider.hasCalendarPermission(context)
+            }
+            val weather = if (OptionalFeature.WIDGET_WEATHER in features) {
+                EnvironmentDataProvider.readCachedWeather(context)
+            } else null
             views.setTextViewText(
                 R.id.widget_event,
-                prefs.getString(KEY_EVENT, null) ?: LockCanvasWidgetData.EVENT_NONE,
+                event?.describe(OptionalFeature.CALENDAR_TITLES in features)
+                    ?: context.getString(
+                        if (OptionalFeature.WIDGET_CALENDAR in features) R.string.event_none
+                        else R.string.event_disabled,
+                    ),
             )
+            val weatherLabel = when (weather?.kind) {
+                DynamicDataSnapshot.WEATHER_CLEAR -> R.string.weather_clear
+                DynamicDataSnapshot.WEATHER_CLOUDY -> R.string.weather_cloudy
+                DynamicDataSnapshot.WEATHER_RAIN -> R.string.weather_rain
+                DynamicDataSnapshot.WEATHER_SNOW -> R.string.weather_snow
+                else -> R.string.weather_unavailable
+            }
             views.setTextViewText(
                 R.id.widget_weather,
-                prefs.getString(KEY_WEATHER, null) ?: LockCanvasWidgetData.WEATHER_UNKNOWN,
+                if (weather == null) context.getString(
+                    if (OptionalFeature.WIDGET_WEATHER in features) R.string.weather_unavailable
+                    else R.string.weather_disabled,
+                ) else "${context.getString(weatherLabel)} ${weather.tempText}",
             )
             val torchIntent = Intent(context, LockCanvasWidgetProvider::class.java).apply {
                 action = ACTION_TOGGLE_TORCH
@@ -186,5 +226,42 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
 
             manager.updateAppWidget(widgetId, views)
         }
+    }
+}
+
+
+class WidgetRefreshService : JobService() {
+    private var refresh: Job? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        val context = applicationContext
+        val settings = FeatureSettings.getInstance(context)
+        refresh = CoroutineScope(Dispatchers.Main).launch {
+            val features = settings.enabled.value
+            val event = if (OptionalFeature.WIDGET_CALENDAR in features) {
+                EnvironmentDataProvider.nextEvent(context, OptionalFeature.CALENDAR_TITLES in features)
+            } else null
+            val current = settings.enabled.value
+            LockCanvasWidgetProvider.nextEvent = event.takeIf {
+                OptionalFeature.WIDGET_CALENDAR in current &&
+                    (OptionalFeature.CALENDAR_TITLES in features) == (OptionalFeature.CALENDAR_TITLES in current)
+            }
+            LockCanvasWidgetProvider.pushAllWidgets(context)
+            if (OptionalFeature.WIDGET_WEATHER in current) {
+                EnvironmentDataProvider.refreshWeather(context)
+                LockCanvasWidgetProvider.pushAllWidgets(context)
+            }
+            jobFinished(params, false)
+            val now = System.currentTimeMillis()
+            val nextUpdate = event?.let { (it.startsAt - now).coerceIn(1_000L, 30L * 60_000) }
+                ?: 30L * 60_000
+            LockCanvasWidgetProvider.scheduleRefresh(context, nextUpdate)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        refresh?.cancel()
+        return true
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="canvas_images/" />
+    <exclude domain="sharedpref" path="widget_state.xml" />
+    <exclude domain="sharedpref" path="environment_cache.xml" />
+    <exclude domain="sharedpref" path="optional_features.xml" />
+</full-backup-content>

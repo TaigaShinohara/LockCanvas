@@ -7,10 +7,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.data.DesignRepository
+import com.lockcanvas.app.data.FeatureSettings
+import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
@@ -25,10 +29,13 @@ import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.onboarding.CURRENT_ONBOARDING_VERSION
 import com.lockcanvas.app.ui.onboarding.OnboardingGoal
+import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
 import com.lockcanvas.app.wallpaper.WallpaperLauncher
-import java.io.File
+import com.lockcanvas.app.widget.LockCanvasWidgetProvider
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,11 +44,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class SnackbarEvent(
@@ -81,6 +93,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     private val _editorState = MutableStateFlow(EditorUiState())
     val editorState: StateFlow<EditorUiState> = _editorState.asStateFlow()
 
+    private val settings = FeatureSettings.getInstance(application)
+    val optionalFeatures = settings.enabled
+    private var previewEnvironment = EnvironmentDataProvider.DisplayData()
+
     private val _liveSnapshot = MutableStateFlow(readSystemSnapshot())
     val liveSnapshot: StateFlow<DynamicDataSnapshot> = _liveSnapshot.asStateFlow()
 
@@ -91,6 +107,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _snackbarMessages = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 4)
     val snackbarMessages: SharedFlow<SnackbarEvent> = _snackbarMessages.asSharedFlow()
+
+    private val fileOperations = Mutex()
+    private var editorSession = 0
+    private var inspectorStart: CanvasDesign? = null
 
     private var gestureStartDesign: CanvasDesign? = null
     private var gestureElementId: String? = null
@@ -128,8 +148,27 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             _onboardingGoal.value = savedGoal
             if (completedVersion < CURRENT_ONBOARDING_VERSION) {
                 _route.value = ScreenRoute.Onboarding
+            } else {
+                repository.readDraft()?.let { draft ->
+                    openEditor(draft)
+                    _editorState.update { it.copy(hasUnsavedChanges = true) }
+                }
             }
             _onboardingChecked.value = true
+            combine(_route, _editorState) { route, state ->
+                state.design.takeIf { route == ScreenRoute.Editor && state.hasUnsavedChanges }
+            }.distinctUntilChanged().collect { draft ->
+                try {
+                    repository.saveDraft(draft)
+                    if (draft == null) collectUnusedImages()
+                } catch (_: IOException) {
+                    _snackbarMessages.tryEmit(SnackbarEvent("下書きを保存できませんでした"))
+                }
+            }
+        }
+        collectUnusedImages()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            viewModelScope.launch { WallpaperLauncher.legacyEngines.collect { refreshWallpaperStatus() } }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -147,35 +186,84 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private var wallpaperPickerAwaitingResult = false
+    fun setOptionalFeature(feature: OptionalFeature, enabled: Boolean) {
+        val context = getApplication<Application>()
+        settings.setEnabled(feature, enabled)
+        viewModelScope.launch { EnvironmentDataProvider.clearLocationIfDisabled(context) }
+        if (!enabled) {
+            if (feature == OptionalFeature.CALENDAR_TITLES || feature == OptionalFeature.WALLPAPER_CALENDAR) {
+                previewEnvironment = previewEnvironment.copy(event = null)
+            }
+            _liveSnapshot.value = readSystemSnapshot()
+        }
+        LockCanvasWidgetProvider.refreshWidgets(context, clearEvent = true)
+    }
+
+    suspend fun refreshWhileForeground() = coroutineScope {
+        val context = getApplication<Application>()
+        launch {
+            EnvironmentDataProvider.clearLocationIfDisabled(context)
+            optionalFeatures.collectLatest { features ->
+                if (!EnvironmentDataProvider.weatherEnabled(features)) return@collectLatest
+                while (isActive) {
+                    EnvironmentDataProvider.captureLocationInForeground(context)
+                    val weather = EnvironmentDataProvider.refreshWeather(context)
+                    previewEnvironment = previewEnvironment.copy(weather = weather)
+                    _liveSnapshot.value = readSystemSnapshot()
+                    LockCanvasWidgetProvider.refreshWidgets(context)
+                    delay(30L * 60_000)
+                }
+            }
+        }
+        launch {
+            optionalFeatures.collectLatest { features ->
+                LockCanvasWidgetProvider.refreshWidgets(context)
+                if (OptionalFeature.WALLPAPER_CALENDAR !in features) return@collectLatest
+                while (isActive) {
+                    val event = EnvironmentDataProvider.nextEvent(
+                        context, OptionalFeature.CALENDAR_TITLES in features,
+                    )
+                    previewEnvironment = previewEnvironment.copy(event = event)
+                    _liveSnapshot.value = readSystemSnapshot()
+                    delay(EnvironmentDataProvider.refreshDelay(event))
+                }
+            }
+        }
+    }
 
     fun refreshWallpaperStatus() {
         val active = WallpaperLauncher.isLockCanvasActive(getApplication())
         _isWallpaperActive.value = active
         _liveSnapshot.value = readSystemSnapshot()
         if (active) {
-            // The first success of this app is defined as "the wallpaper is set".
-            viewModelScope.launch { repository.markFirstSuccessAchieved() }
-        }
-        if (wallpaperPickerAwaitingResult) {
-            wallpaperPickerAwaitingResult = false
-            if (active) {
-                _snackbarMessages.tryEmit(SnackbarEvent("ロック画面に設定できました"))
-            } else {
-                _snackbarMessages.tryEmit(
-                    SnackbarEvent(
-                        message = "まだ設定できていません。壁紙を選ぶ画面で「壁紙に設定」を押してください",
-                        actionLabel = "もう一度設定する",
-                        openWallpaperPickerOnAction = true,
-                    ),
-                )
+            viewModelScope.launch {
+                if (!repository.firstSuccessAchievedFlow.first()) repository.markFirstSuccessAchieved()
             }
         }
     }
 
+    fun wallpaperPickerFinished(accepted: Boolean) {
+        val previouslyActive = _isWallpaperActive.value
+        refreshWallpaperStatus()
+        when {
+            _isWallpaperActive.value && (accepted || !previouslyActive) ->
+                _snackbarMessages.tryEmit(SnackbarEvent("ロック画面に設定できました"))
+            accepted && !_isWallpaperActive.value -> _snackbarMessages.tryEmit(
+                SnackbarEvent("ロック画面への適用を確認できません。設定先を確認してください"),
+            )
+        }
+    }
+
+    fun wallpaperPickerUnavailable() {
+        _snackbarMessages.tryEmit(SnackbarEvent("壁紙の設定画面を開けませんでした"))
+    }
+
     fun openHome() {
+        editorSession++
+        inspectorStart = null
         _route.value = ScreenRoute.Home
         refreshWallpaperStatus()
+        collectUnusedImages()
     }
 
     fun openSettingsInfo() {
@@ -186,7 +274,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         _route.value = ScreenRoute.Onboarding
     }
 
-    fun completeOnboardingToWallpaper(goal: OnboardingGoal) {
+    fun completeOnboardingToWallpaper(goal: OnboardingGoal, onReady: () -> Unit) {
         _onboardingGoal.value = goal
         viewModelScope.launch {
             repository.saveOnboardingCompleted(
@@ -200,6 +288,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 ?: PresetDesigns.defaultDesign()
             repository.setActiveDesign(recommended.id)
             openHome()
+            onReady()
         }
     }
 
@@ -219,6 +308,8 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openEditor(design: CanvasDesign) {
+        editorSession++
+        inspectorStart = null
         _editorState.value = EditorUiState(
             design = design,
             selectedElementId = null,
@@ -302,6 +393,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteSavedDesign(designId: String) {
         viewModelScope.launch {
             repository.deleteDesign(designId)
+            collectUnusedImages()
             _snackbarMessages.tryEmit(SnackbarEvent("デザインを削除しました"))
         }
     }
@@ -309,48 +401,51 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     fun resetToPresets() {
         viewModelScope.launch {
             repository.resetToPresets()
-            _snackbarMessages.tryEmit(SnackbarEvent("初期状態に戻しました（プリセット3種類だけが残っています）"))
+            collectUnusedImages()
+            _snackbarMessages.tryEmit(SnackbarEvent("初期プリセットに戻しました"))
         }
     }
 
-    fun saveAndApplyCurrentDesign() {
-        val current = _editorState.value.design
-        viewModelScope.launch {
-            repository.saveDesign(current)
-            repository.setActiveDesign(current.id)
-            _editorState.update { it.copy(hasUnsavedChanges = false) }
-            val active = WallpaperLauncher.isLockCanvasActive(getApplication())
-            _isWallpaperActive.value = active
-            if (active) {
+    fun saveCurrentDesign(exitEditor: Boolean = false) {
+        persistCurrentDesign(activate = false) {
+            _snackbarMessages.tryEmit(SnackbarEvent("保存しました"))
+            if (exitEditor) openHome()
+        }
+    }
+
+    fun applyCurrentDesign(onNeedsPicker: () -> Unit) {
+        persistCurrentDesign(activate = true) {
+            refreshWallpaperStatus()
+            if (_isWallpaperActive.value) {
                 _snackbarMessages.tryEmit(SnackbarEvent("保存してロック画面へ反映しました"))
             } else {
-                _snackbarMessages.tryEmit(
-                    SnackbarEvent(
-                        message = "保存しました",
-                        actionLabel = "ロック画面に設定",
-                        openWallpaperPickerOnAction = true,
-                    ),
-                )
+                onNeedsPicker()
             }
         }
     }
 
-    fun launchLiveWallpaperPicker(): Boolean {
-        val launched = WallpaperLauncher.launchLiveWallpaperPicker(getApplication())
-        if (launched) {
-            wallpaperPickerAwaitingResult = true
+    private fun persistCurrentDesign(activate: Boolean, onSaved: () -> Unit) {
+        finishInspectorEdit()
+        val current = _editorState.value.design
+        val session = editorSession
+        viewModelScope.launch {
+            try {
+                repository.saveDesign(current, activate)
+            } catch (_: IOException) {
+                _snackbarMessages.tryEmit(SnackbarEvent("デザインを保存できませんでした"))
+                return@launch
+            }
+            if (session != editorSession || _editorState.value.design != current) return@launch
+            _editorState.update { it.copy(hasUnsavedChanges = false) }
+            collectUnusedImages()
+            onSaved()
         }
-        if (!launched) {
-            _snackbarMessages.tryEmit(
-                SnackbarEvent("壁紙ピッカーを開けませんでした。設定 > 壁紙 から選択してください"),
-            )
-        }
-        return launched
     }
 
     // --- Editor State Controls ---
 
     fun selectElement(elementId: String?) {
+        finishInspectorEdit()
         _editorState.update { current ->
             val nextTab = when {
                 elementId == null && current.activeTab == EditorToolTab.EDIT -> null
@@ -365,6 +460,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectToolTab(tab: EditorToolTab?) {
+        finishInspectorEdit()
         _editorState.update { current ->
             val resolved = if (current.activeTab == tab) null else tab
             current.copy(activeTab = resolved)
@@ -383,16 +479,19 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun undo() {
+        finishInspectorEdit()
         _editorState.update { EditorReducer.undo(it) }
     }
 
     fun redo() {
+        finishInspectorEdit()
         _editorState.update { EditorReducer.redo(it) }
     }
 
     // --- Gesture Transforms (drag / pinch / rotate) ---
 
     fun beginGestureTransform() {
+        finishInspectorEdit()
         gestureStartDesign = _editorState.value.design
         gestureElementId = null
         gestureRawX = null
@@ -587,45 +686,57 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun importImageFromUri(sourceUri: Uri, replaceElementId: String? = null) {
+        val session = editorSession
         viewModelScope.launch {
-            val savedFileUri = withContext(Dispatchers.IO) {
-                copyUriToInternalStorage(sourceUri)
-            }
-            if (savedFileUri == null) {
-                _snackbarMessages.tryEmit(SnackbarEvent("画像の読み込みに失敗しました"))
-                return@launch
-            }
-            if (replaceElementId != null) {
-                updateSelectedElement(replaceElementId) { el ->
-                    if (el is ImageElement) el.copy(uriString = savedFileUri) else el
+            fileOperations.withLock {
+                val savedFileUri = withContext(Dispatchers.IO) {
+                    CanvasImageStore.importImage(getApplication(), sourceUri)
                 }
-            } else {
-                val imageEl = ImageElement(
-                    id = newElementId(),
-                    xFraction = 0.5f,
-                    yFraction = 0.50f,
-                    uriString = savedFileUri,
-                    widthFraction = 0.44f,
-                    heightFraction = 0.24f,
-                    cornerRadiusDp = 20f,
-                )
-                _editorState.update {
-                    EditorReducer.addElement(it, imageEl).copy(activeTab = EditorToolTab.EDIT)
+                if (savedFileUri == null) {
+                    _snackbarMessages.tryEmit(SnackbarEvent("画像の読み込みに失敗しました"))
+                    return@withLock
+                }
+                if (session == editorSession && _route.value == ScreenRoute.Editor) {
+                    if (replaceElementId != null) {
+                        updateSelectedElement(replaceElementId) { el ->
+                            if (el is ImageElement) el.copy(uriString = savedFileUri) else el
+                        }
+                    } else {
+                        val image = ImageElement(
+                            id = newElementId(),
+                            uriString = savedFileUri,
+                            widthFraction = 0.44f,
+                            heightFraction = 0.24f,
+                            cornerRadiusDp = 20f,
+                        )
+                        _editorState.update {
+                            EditorReducer.addElement(it, image).copy(activeTab = EditorToolTab.EDIT)
+                        }
+                    }
                 }
             }
+            collectUnusedImages()
         }
     }
-
-    // --- Element Updates ---
 
     fun updateSelectedElement(
         elementId: String,
         recordHistory: Boolean = true,
         transform: (CanvasElement) -> CanvasElement,
     ) {
-        _editorState.update { state ->
-            EditorReducer.updateElement(state, elementId, recordHistory, transform)
+        if (recordHistory) finishInspectorEdit()
+        val before = _editorState.value
+        val after = EditorReducer.updateElement(before, elementId, recordHistory, transform)
+        if (!recordHistory && before.design != after.design && inspectorStart == null) {
+            inspectorStart = before.design
         }
+        _editorState.value = after
+    }
+
+    fun finishInspectorEdit() {
+        val before = inspectorStart ?: return
+        inspectorStart = null
+        _editorState.update { EditorReducer.commitGestureSnapshot(it, before) }
     }
 
     fun duplicateElement(elementId: String) {
@@ -672,6 +783,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 secondaryBackgroundColorArgb = secondaryColorArgb,
                 backgroundGradientEnabled = gradientEnabled,
                 animationStyle = animationStyle,
+                tintBackgroundImage = state.design.tintBackgroundImage ||
+                    primaryColorArgb != state.design.backgroundColorArgb ||
+                    secondaryColorArgb != state.design.secondaryBackgroundColorArgb ||
+                    gradientEnabled != state.design.backgroundGradientEnabled,
             )
             EditorReducer.pushDesignChange(state, updated)
         }
@@ -711,17 +826,25 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Helpers ---
 
-    private fun copyUriToInternalStorage(sourceUri: Uri): String? = runCatching {
-        val ctx = getApplication<Application>()
-        val dir = File(ctx.filesDir, "canvas_images").apply { mkdirs() }
-        val dest = File(dir, "img_${UUID.randomUUID().toString().take(8)}.jpg")
-        ctx.contentResolver.openInputStream(sourceUri)?.use { input ->
-            dest.outputStream().use { output ->
-                input.copyTo(output)
+    private fun collectUnusedImages() {
+        viewModelScope.launch {
+            fileOperations.withLock {
+                val stored = runCatching { repository.imageReferences() }.getOrNull() ?: return@withLock
+                val editor = _editorState.value
+                val openDesigns = if (_route.value == ScreenRoute.Editor) {
+                    editor.undoStack + editor.redoStack + editor.design +
+                        listOfNotNull(gestureStartDesign, inspectorStart)
+                } else {
+                    emptyList()
+                }
+                val editing = openDesigns.flatMap { it.elements }
+                    .filterIsInstance<ImageElement>().map { it.uriString }
+                withContext(Dispatchers.IO) {
+                    CanvasImageStore.removeUnreferenced(getApplication(), stored + editing)
+                }
             }
-        } ?: return null
-        Uri.fromFile(dest).toString()
-    }.getOrNull()
+        }
+    }
 
     private fun readSystemSnapshot(): DynamicDataSnapshot {
         val ctx = getApplication<Application>()
@@ -738,9 +861,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
-        return DynamicDataSnapshot.fromSystem(
-            batteryPercent = percent,
-            isCharging = charging,
+        return previewEnvironment.addTo(
+            DynamicDataSnapshot.fromSystem(batteryPercent = percent, isCharging = charging),
+            optionalFeatures.value,
+            ctx,
         )
     }
 

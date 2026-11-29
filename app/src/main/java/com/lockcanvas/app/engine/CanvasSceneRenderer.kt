@@ -15,10 +15,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.media.ExifInterface
 import android.net.Uri
 import android.util.LruCache
 import java.util.Locale
+import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
@@ -80,6 +80,7 @@ class CanvasSceneRenderer(
         showSafeAreaGuides: Boolean = false,
         parallaxX: Float = 0f,
         parallaxY: Float = 0f,
+        showChargingAnimation: Boolean = false,
     ) {
         if (width <= 0 || height <= 0) return
 
@@ -87,12 +88,17 @@ class CanvasSceneRenderer(
         val effective = RuleEvaluator.evaluate(design, snapshot).design
 
         drawBackground(canvas, width, height, effective)
-        drawAnimationOverlay(canvas, width, height, effective, animationTimeSec)
 
         val sortedElements = effective.elements
             .filter { it.visible }
             .sortedBy { it.zIndex }
 
+        val backgroundImage = sortedElements.firstOrNull() as? ImageElement
+        val hasFullBackground = backgroundImage != null &&
+            backgroundImage.widthFraction >= 1f && backgroundImage.heightFraction >= 1f
+        if (!hasFullBackground) {
+            drawAnimationOverlay(canvas, width, height, effective, animationTimeSec)
+        }
         for (element in sortedElements) {
             canvas.save()
             val cx = element.xFraction * width
@@ -134,9 +140,13 @@ class CanvasSceneRenderer(
                 drawSelectionBox(canvas, elementBounds, unitScale)
             }
             canvas.restore()
+            if (hasFullBackground && element === backgroundImage) {
+                if (effective.tintBackgroundImage) drawBackground(canvas, width, height, effective, alpha = 175)
+                drawAnimationOverlay(canvas, width, height, effective, animationTimeSec)
+            }
         }
 
-        if (snapshot.isCharging) {
+        if (snapshot.isCharging && showChargingAnimation) {
             drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec)
         }
 
@@ -277,6 +287,7 @@ class CanvasSceneRenderer(
         width: Int,
         height: Int,
         design: CanvasDesign,
+        alpha: Int = 255,
     ) {
         val primary = design.backgroundColorArgb.toInt()
         if (design.backgroundGradientEnabled) {
@@ -294,7 +305,9 @@ class CanvasSceneRenderer(
             bgPaint.shader = null
             bgPaint.color = primary
         }
+        bgPaint.alpha = alpha
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        bgPaint.alpha = 255
     }
 
     private fun drawAnimationOverlay(
@@ -568,7 +581,7 @@ class CanvasSceneRenderer(
             val rawBmp = resolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             }
-            val bmp = rawBmp?.let { applyExifOrientation(resolver, uri, it) }
+            val bmp = rawBmp?.let { CanvasImageStore.applyExifOrientation(resolver, uri, it) }
             if (bmp != null) {
                 bitmapCache.put(uriString, bmp)
             }
@@ -576,43 +589,6 @@ class CanvasSceneRenderer(
         }.getOrNull()
     }
 
-    private fun applyExifOrientation(
-        resolver: android.content.ContentResolver,
-        uri: Uri,
-        source: Bitmap,
-    ): Bitmap {
-        val orientation = runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            }
-        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
-
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.postScale(-1f, 1f)
-            }
-            else -> return source
-        }
-        return runCatching {
-            val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            if (rotated != source) source.recycle()
-            rotated
-        }.getOrElse { source }
-    }
 
     private fun drawSelectionBox(canvas: Canvas, bounds: RectF, unitScale: Float) {
         val pad = 8f * unitScale

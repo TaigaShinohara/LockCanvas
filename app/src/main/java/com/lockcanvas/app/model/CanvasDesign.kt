@@ -167,4 +167,5 @@ data class CanvasDesign(
     val elements: List<CanvasElement> = emptyList(),
     val rules: List<ConditionalRule> = emptyList(),
     val updatedAtEpochMs: Long = 0L,
+    val tintBackgroundImage: Boolean = false,
 )

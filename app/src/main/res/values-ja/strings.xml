@@ -3,4 +3,15 @@
     <string name="app_name">LockCanvas</string>
     <string name="wallpaper_label">LockCanvas ライブ壁紙</string>
     <string name="wallpaper_description">時刻・バッテリー・条件ルールに応じて動的に変化する、自由配置ロック画面キャンバス。</string>
+    <string name="widget_label">LockCanvas コントロール</string>
+    <string name="widget_description">時計・電池残量・ツールをホーム画面やロック画面に表示。</string>
+    <string name="event_none">次の予定なし</string>
+    <string name="event_disabled">予定の表示はオフ</string>
+    <string name="event_all_day">%1$s 終日</string>
+    <string name="weather_unavailable">天気を取得できません</string>
+    <string name="weather_disabled">天気の表示はオフ</string>
+    <string name="weather_clear">晴れ</string>
+    <string name="weather_cloudy">くもり</string>
+    <string name="weather_rain">雨</string>
+    <string name="weather_snow">雪</string>
 </resources>
