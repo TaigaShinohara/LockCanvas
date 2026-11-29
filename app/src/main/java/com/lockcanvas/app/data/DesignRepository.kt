@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.model.RuleCondition
+import com.lockcanvas.app.model.TextElement
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -51,21 +53,52 @@ internal fun addNewPresets(saved: List<CanvasDesign>): List<CanvasDesign> {
     return saved + PresetDesigns.all().filterNot { it.id in seen }
 }
 
+internal fun updateLegacyWeatherFallback(design: CanvasDesign): CanvasDesign {
+    if (design.rules.none { it.condition is RuleCondition.WeatherIs }) return design
+    val elements = design.elements.map { element ->
+        when {
+            element !is TextElement -> element
+            element.id == "sora_word" && element.text == "くもり" ->
+                element.copy(text = PresetDesigns.WEATHER_UNAVAILABLE_TEXT)
+            element.id == "sora_line" && element.text == "空は落ち着いている" ->
+                element.copy(text = "")
+            else -> element
+        }
+    }
+    return if (elements == design.elements) design else design.copy(elements = elements)
+}
+
 private object PresetCatalogMigration : DataMigration<Preferences> {
-    private val migratedKey = booleanPreferencesKey("preset_catalog_018_migrated")
+    private val catalogKey = booleanPreferencesKey("preset_catalog_018_migrated")
+    private val weatherKey = booleanPreferencesKey("preset_weather_fallback_migrated")
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        currentData[migratedKey] != true
+        currentData[catalogKey] != true || currentData[weatherKey] != true
 
     override suspend fun migrate(currentData: Preferences): Preferences =
         currentData.toMutablePreferences().apply {
-            val json = this[DESIGNS_JSON_KEY]
-            if (json != null) {
+            val addPresets = this[catalogKey] != true
+            val updateWeather = this[weatherKey] != true
+            this[DESIGNS_JSON_KEY]?.let { json ->
                 val saved = runCatching { LockCanvasJson.decodeFromString<List<CanvasDesign>>(json) }
                     .getOrNull()
-                if (saved != null) this[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(addNewPresets(saved))
+                if (saved != null) {
+                    val catalog = if (addPresets) addNewPresets(saved) else saved
+                    val migrated = if (updateWeather) catalog.map(::updateLegacyWeatherFallback) else catalog
+                    if (migrated != saved) this[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(migrated)
+                }
             }
-            this[migratedKey] = true
+            if (updateWeather) {
+                this[DRAFT_JSON_KEY]?.let { json ->
+                    val draft = runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(json) }.getOrNull()
+                    if (draft != null) {
+                        val migrated = updateLegacyWeatherFallback(draft)
+                        if (migrated != draft) this[DRAFT_JSON_KEY] = LockCanvasJson.encodeToString(migrated)
+                    }
+                }
+            }
+            this[catalogKey] = true
+            this[weatherKey] = true
         }
 
     override suspend fun cleanUp() = Unit

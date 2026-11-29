@@ -1,6 +1,7 @@
 package com.lockcanvas.app
 
 import com.lockcanvas.app.data.addNewPresets
+import com.lockcanvas.app.data.updateLegacyWeatherFallback
 import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
@@ -42,6 +43,25 @@ class ReviewRegressionTest {
         assertEquals(newIds, migrated.drop(oldCatalog.size).map { it.id }.toSet())
         assertEquals(migrated.size, migrated.map { it.id }.toSet().size)
         assertEquals(migrated, addNewPresets(migrated))
+    }
+
+    @Test
+    fun savedWeatherPresetCorrectsOnlyItsLegacyDefaultLabels() {
+        val preset = PresetDesigns.soramoyo()
+        val old = preset.copy(
+            id = "duplicated",
+            elements = preset.elements.map { element ->
+                if (element is TextElement && element.id == "sora_word") element.copy(text = "くもり")
+                else if (element is TextElement && element.id == "sora_line") element.copy(text = "Custom note")
+                else element
+            },
+        )
+        val updated = updateLegacyWeatherFallback(old)
+        val labels = updated.elements.filterIsInstance<TextElement>().associate { it.id to it.text }
+        assertEquals(PresetDesigns.WEATHER_UNAVAILABLE_TEXT, labels["sora_word"])
+        assertEquals("Custom note", labels["sora_line"])
+        assertEquals(old.rules, updated.rules)
+        assertEquals(updated, updateLegacyWeatherFallback(updated))
     }
 
     @Test

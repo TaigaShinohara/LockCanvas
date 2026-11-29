@@ -11,6 +11,7 @@ object PresetDesigns {
     const val ID_KOYOMI = "preset_koyomi"
     const val ID_SORAMOYO = "preset_soramoyo"
     const val ID_NEXT_EVENT = "preset_next_event"
+    internal const val WEATHER_UNAVAILABLE_TEXT = "天気を取得できません"
 
     fun all(): List<CanvasDesign> = listOf(
         minimalClockAndBattery(),
@@ -901,7 +902,7 @@ object PresetDesigns {
                 id = "sora_word",
                 xFraction = 0.5f,
                 yFraction = 0.600f,
-                text = "天気を取得できません",
+                text = WEATHER_UNAVAILABLE_TEXT,
                 colorArgb = 0xFFF8FAFC,
                 fontSizeSp = 22f,
                 bold = true,
