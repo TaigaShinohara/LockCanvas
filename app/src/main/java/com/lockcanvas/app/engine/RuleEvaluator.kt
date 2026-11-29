@@ -18,6 +18,7 @@ object TemplateFormatter {
         return template
             .replace("{time}", snapshot.timeText)
             .replace("{date}", snapshot.dateText)
+            .replace("{weekday}", snapshot.weekdayText)
             .replace("{battery}", "${snapshot.batteryPercent}%")
             .replace("{charging_status}", snapshot.chargingLabel)
             .replace("{weather_temp}", snapshot.weatherTempText)

@@ -174,7 +174,7 @@ fun SettingsInfoScreen(
             SpecListItem(
                 icon = Icons.Outlined.Layers,
                 headline = "時計や通知と重なる場所",
-                supporting = "ロック画面の時計・通知・指紋認証のマークは、スマホ側が手前に表示します。大事なパーツは中央あたりに置くのがおすすめです",
+                supporting = "ロック画面の時計・通知・指紋認証のマークは、スマホ側が手前に表示します。時計の大きさや位置は端末・通知の有無で変わります。壁紙を設定してから実際の表示を確認してください",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),

@@ -18,6 +18,7 @@ data class DynamicDataSnapshot(
     val weatherTempText: String = "",
     val nextEventText: String = "",
     val minutesToNextEvent: Int = -1,
+    val weekdayText: String = "",
 ) {
     companion object {
         const val WEATHER_UNKNOWN = "unknown"
@@ -39,6 +40,7 @@ data class DynamicDataSnapshot(
             weatherTempText: String = "18℃",
             nextEventText: String = "14:00 会議",
             minutesToNextEvent: Int = 120,
+            weekdayText: String = "Mon",
         ): DynamicDataSnapshot = DynamicDataSnapshot(
             timeText = timeText,
             dateText = dateText,
@@ -52,6 +54,7 @@ data class DynamicDataSnapshot(
             weatherTempText = weatherTempText,
             nextEventText = nextEventText,
             minutesToNextEvent = minutesToNextEvent,
+            weekdayText = weekdayText,
         )
 
         fun fromSystem(
@@ -101,6 +104,7 @@ data class DynamicDataSnapshot(
                 weatherTempText = weatherTempText,
                 nextEventText = nextEventText,
                 minutesToNextEvent = minutesToNextEvent,
+                weekdayText = SimpleDateFormat("EEEE", locale).format(date),
             )
         }
     }

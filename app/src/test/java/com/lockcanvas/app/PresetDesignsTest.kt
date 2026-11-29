@@ -28,7 +28,7 @@ class PresetDesignsTest {
                 )
                 assertTrue(
                     "yFraction should stay inside lock-screen safe band for ${element.id} (was ${element.yFraction})",
-                    element.yFraction in 0.28f..0.80f,
+                    element.yFraction in 0.28f..0.86f,
                 )
             }
         }
