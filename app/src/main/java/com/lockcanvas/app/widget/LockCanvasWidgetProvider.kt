@@ -206,7 +206,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             val cameraPending = PendingIntent.getActivity(
                 context,
                 2,
-                Intent(MediaStore.ACTION_IMAGE_CAPTURE),
+                // Open the camera app itself; a capture request would discard the photo.
+                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_camera_button, cameraPending)

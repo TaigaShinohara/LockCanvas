@@ -3,6 +3,7 @@ package com.lockcanvas.app.data
 import android.content.Context
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -25,6 +26,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private val Context.lockCanvasDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lock_canvas_designs",
@@ -39,6 +46,66 @@ val LockCanvasJson: Json = Json {
 
 private val DESIGNS_JSON_KEY = stringPreferencesKey("designs_json")
 private val DRAFT_JSON_KEY = stringPreferencesKey("editor_draft_json")
+private const val BACKUP_KEY_PREFIX = "unreadable_backup_"
+private val IMAGE_URI_PATTERN = Regex("""file:[^"\\]*img_[^"\\]+""")
+
+/**
+ * Stored designs split into what this build can read and what it cannot.
+ * Unreadable data is carried through every write instead of being replaced.
+ */
+internal data class StoredDesigns(
+    val designs: List<CanvasDesign>,
+    val unreadable: List<JsonElement> = emptyList(),
+    val corrupt: Boolean = false,
+)
+
+internal fun decodeStoredDesigns(rawJson: String?): StoredDesigns {
+    if (rawJson.isNullOrBlank()) return StoredDesigns(PresetDesigns.all())
+    val entries = runCatching { LockCanvasJson.parseToJsonElement(rawJson) as JsonArray }.getOrNull()
+        ?: return StoredDesigns(PresetDesigns.all(), corrupt = true)
+    val designs = mutableListOf<CanvasDesign>()
+    val unreadable = mutableListOf<JsonElement>()
+    for (entry in entries) {
+        runCatching { LockCanvasJson.decodeFromJsonElement<CanvasDesign>(entry) }
+            .onSuccess { designs += it }
+            .onFailure { unreadable += entry }
+    }
+    if (designs.isNotEmpty()) return StoredDesigns(designs, unreadable)
+    // A stand-in must never reuse the id of an entry we are preserving.
+    val reserved = unreadable.mapNotNull {
+        runCatching { it.jsonObject["id"]?.jsonPrimitive?.content }.getOrNull()
+    }.toSet()
+    val fallback = PresetDesigns.all().filterNot { it.id in reserved }
+        .ifEmpty { listOf(PresetDesigns.defaultDesign().copy(id = "preset_fallback")) }
+    return StoredDesigns(fallback, unreadable)
+}
+
+internal fun encodeStoredDesigns(designs: List<CanvasDesign>, unreadable: List<JsonElement>): String =
+    LockCanvasJson.encodeToString(
+        JsonArray(designs.map { LockCanvasJson.encodeToJsonElement(it) } + unreadable),
+    )
+
+internal fun imageUrisIn(raw: String): Set<String> =
+    IMAGE_URI_PATTERN.findAll(raw).mapTo(mutableSetOf()) { it.value }
+
+private fun isReadableDesign(raw: String): Boolean =
+    runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(raw) }.isSuccess
+
+private fun MutablePreferences.backUp(raw: String) {
+    this[stringPreferencesKey("$BACKUP_KEY_PREFIX${UUID.randomUUID()}")] = raw
+}
+
+private fun MutablePreferences.writeDesigns(designs: List<CanvasDesign>) {
+    val previous = this[DESIGNS_JSON_KEY]
+    val stored = decodeStoredDesigns(previous)
+    if (stored.corrupt && previous != null) backUp(previous)
+    this[DESIGNS_JSON_KEY] = encodeStoredDesigns(designs, stored.unreadable)
+}
+
+private fun MutablePreferences.writeDraft(raw: String?) {
+    this[DRAFT_JSON_KEY]?.let { if (!isReadableDesign(it)) backUp(it) }
+    if (raw == null) remove(DRAFT_JSON_KEY) else this[DRAFT_JSON_KEY] = raw
+}
 
 internal fun addNewPresets(saved: List<CanvasDesign>): List<CanvasDesign> {
     val savedIds = saved.mapTo(mutableSetOf()) { it.id }
@@ -230,19 +297,29 @@ class DesignRepository(context: Context) {
 
     suspend fun saveDraft(design: CanvasDesign?) {
         dataStore.edit { prefs ->
-            if (design == null) prefs.remove(DRAFT_JSON_KEY)
-            else prefs[DRAFT_JSON_KEY] = LockCanvasJson.encodeToString(design)
+            prefs.writeDraft(design?.let { LockCanvasJson.encodeToString(it) })
         }
     }
 
     /** A failed read must never make assets of existing designs look unreferenced. */
     suspend fun imageReferences(): Set<String> {
         val prefs = dataStore.data.first()
-        val saved = prefs[DESIGNS_JSON_KEY]?.let { LockCanvasJson.decodeFromString<List<CanvasDesign>>(it) }
-            ?: PresetDesigns.all()
-        val draft = prefs[DRAFT_JSON_KEY]?.let { LockCanvasJson.decodeFromString<CanvasDesign>(it) }
-        return (saved + listOfNotNull(draft)).flatMap { it.elements }
-            .filterIsInstance<ImageElement>().mapTo(mutableSetOf()) { it.uriString }
+        val stored = decodeStoredDesigns(prefs[DESIGNS_JSON_KEY])
+        val draftRaw = prefs[DRAFT_JSON_KEY]
+        val draft = draftRaw?.let {
+            runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(it) }.getOrNull()
+        }
+        val unreadableRaw = buildList {
+            stored.unreadable.forEach { add(it.toString()) }
+            if (stored.corrupt) prefs[DESIGNS_JSON_KEY]?.let(::add)
+            if (draft == null) draftRaw?.let(::add)
+            prefs.asMap().forEach { (key, value) ->
+                if (key.name.startsWith(BACKUP_KEY_PREFIX)) add(value.toString())
+            }
+        }
+        val readable = (stored.designs + listOfNotNull(draft)).flatMap { it.elements }
+            .filterIsInstance<ImageElement>().map { it.uriString }
+        return (readable + unreadableRaw.flatMap(::imageUrisIn)).toSet()
     }
 
     suspend fun saveDesign(design: CanvasDesign, activate: Boolean = false) {
@@ -255,7 +332,7 @@ class DesignRepository(context: Context) {
             } else {
                 current.add(0, stamped)
             }
-            prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(current)
+            prefs.writeDesigns(current)
             if (activate) {
                 prefs[ACTIVE_DESIGN_ID_KEY] = stamped.id
             } else if (prefs[ACTIVE_DESIGN_ID_KEY].isNullOrBlank()) {
@@ -273,7 +350,7 @@ class DesignRepository(context: Context) {
             val current = decodeDesigns(prefs[DESIGNS_JSON_KEY]).toMutableList()
             val updated = current.filterNot { it.id == id }
             val nonEmpty = updated.ifEmpty { listOf(PresetDesigns.defaultDesign()) }
-            prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(nonEmpty)
+            prefs.writeDesigns(nonEmpty)
             val activeId = prefs[ACTIVE_DESIGN_ID_KEY]
             if (activeId == id || nonEmpty.none { it.id == activeId }) {
                 prefs[ACTIVE_DESIGN_ID_KEY] = nonEmpty.first().id
@@ -285,7 +362,7 @@ class DesignRepository(context: Context) {
         dataStore.edit { prefs ->
             val current = decodeDesigns(prefs[DESIGNS_JSON_KEY])
             if (prefs[DESIGNS_JSON_KEY] == null) {
-                prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(current)
+                prefs.writeDesigns(current)
             }
             val resolvedId = if (current.any { it.id == id }) id else current.first().id
             prefs[ACTIVE_DESIGN_ID_KEY] = resolvedId
@@ -304,7 +381,7 @@ class DesignRepository(context: Context) {
             )
             val sourceIdx = current.indexOfFirst { it.id == id }
             current.add(sourceIdx + 1, copy)
-            prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(current)
+            prefs.writeDesigns(current)
             duplicated = copy
         }
         return duplicated
@@ -316,18 +393,14 @@ class DesignRepository(context: Context) {
             prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(presets)
             prefs[ACTIVE_DESIGN_ID_KEY] = presets.first().id
             prefs.remove(DRAFT_JSON_KEY)
+            // An explicit reset is the one place preserved data is discarded.
+            prefs.asMap().keys.filter { it.name.startsWith(BACKUP_KEY_PREFIX) }
+                .forEach { prefs.remove(it) }
         }
     }
 
-    private fun decodeDesigns(rawJson: String?): List<CanvasDesign> {
-        if (rawJson.isNullOrBlank()) return PresetDesigns.all()
-        return runCatching {
-            val parsed = LockCanvasJson.decodeFromString<List<CanvasDesign>>(rawJson)
-            parsed.ifEmpty { PresetDesigns.all() }
-        }.getOrElse {
-            PresetDesigns.all()
-        }
-    }
+    private fun decodeDesigns(rawJson: String?): List<CanvasDesign> =
+        decodeStoredDesigns(rawJson).designs
 
     companion object {
         private val ACTIVE_DESIGN_ID_KEY = stringPreferencesKey("active_design_id")

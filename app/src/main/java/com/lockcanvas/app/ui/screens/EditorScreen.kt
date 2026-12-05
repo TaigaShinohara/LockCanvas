@@ -104,6 +104,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -121,6 +122,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.model.AnimationStyle
@@ -137,6 +139,7 @@ import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.EditorToolTab
 import com.lockcanvas.app.ui.EditorUiState
+import com.lockcanvas.app.ui.isFullBackground
 import com.lockcanvas.app.ui.theme.EditorColorSwatches
 import java.util.UUID
 import kotlin.math.abs
@@ -167,7 +170,10 @@ fun EditorScreen(
     onAddBatteryBadge: () -> Unit,
     onAddBatteryGauge: (BatteryGaugeStyle) -> Unit,
     onAddShape: (ShapeType) -> Unit,
-    onImportImage: (Uri, String?) -> Unit,
+    onImportImage: (Uri, String?, Boolean) -> Unit,
+    onUseAsBackground: (String) -> Unit,
+    onAddInfoText: (String) -> Unit,
+    optionalFeatures: Set<OptionalFeature>,
     onUpdateElement: (String, Boolean, (CanvasElement) -> CanvasElement) -> Unit,
     onFinishInspectorEdit: () -> Unit,
     onDuplicateElement: (String) -> Unit,
@@ -218,14 +224,16 @@ fun EditorScreen(
         }
     }
 
-    var pendingReplaceImageElementId by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceImageElementId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingImageAsBackground by rememberSaveable { mutableStateOf(false) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            onImportImage(uri, pendingReplaceImageElementId)
+            onImportImage(uri, pendingReplaceImageElementId, pendingImageAsBackground)
         }
         pendingReplaceImageElementId = null
+        pendingImageAsBackground = false
     }
 
     var guideHintDismissed by remember { mutableStateOf(false) }
@@ -486,8 +494,20 @@ fun EditorScreen(
                                     onAddBatteryBadge = onAddBatteryBadge,
                                     onAddBatteryGauge = onAddBatteryGauge,
                                     onAddShape = onAddShape,
+                                    onAddInfoText = onAddInfoText,
+                                    optionalFeatures = optionalFeatures,
+                                    onPickBackground = {
+                                        pendingReplaceImageElementId = null
+                                        pendingImageAsBackground = true
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                            ),
+                                        )
+                                    },
                                     onPickImage = {
                                         pendingReplaceImageElementId = null
+                                        pendingImageAsBackground = false
                                         photoPickerLauncher.launch(
                                             PickVisualMediaRequest(
                                                 ActivityResultContracts.PickVisualMedia.ImageOnly,
@@ -501,12 +521,15 @@ fun EditorScreen(
                                     onFinishInspectorEdit = onFinishInspectorEdit,
                                     onReplaceImage = { elementId ->
                                         pendingReplaceImageElementId = elementId
+                                        pendingImageAsBackground = false
                                         photoPickerLauncher.launch(
                                             PickVisualMediaRequest(
                                                 ActivityResultContracts.PickVisualMedia.ImageOnly,
                                             ),
                                         )
                                     },
+                                    onUseAsBackground = onUseAsBackground,
+                                    optionalFeatures = optionalFeatures,
                                     onBringForward = onBringForward,
                                     onSendBackward = onSendBackward,
                                     onDuplicate = onDuplicateElement,
@@ -901,6 +924,9 @@ private fun AddElementPanel(
     onAddBatteryGauge: (BatteryGaugeStyle) -> Unit,
     onAddShape: (ShapeType) -> Unit,
     onPickImage: () -> Unit,
+    onPickBackground: () -> Unit,
+    onAddInfoText: (String) -> Unit,
+    optionalFeatures: Set<OptionalFeature>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -918,7 +944,28 @@ private fun AddElementPanel(
             QuickAddTile(Icons.Outlined.Schedule, "時計・日付", onAddDynamicClock)
             QuickAddTile(Icons.Outlined.BatteryChargingFull, "電池バッジ", onAddBatteryBadge)
             QuickAddTile(Icons.Outlined.Image, "画像を追加", onPickImage)
+            QuickAddTile(Icons.Outlined.Wallpaper, "背景に写真", onPickBackground)
         }
+
+        Text(
+            text = "予定と天気",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QuickAddTile(Icons.Outlined.Schedule, "次の予定") { onAddInfoText("{next_event}") }
+            QuickAddTile(Icons.Outlined.Schedule, "予定まで") { onAddInfoText("次の予定 {countdown}") }
+            QuickAddTile(Icons.Outlined.AutoAwesome, "気温") { onAddInfoText("気温 {weather_temp}") }
+        }
+        InfoFeatureHint(
+            needsCalendar = OptionalFeature.WALLPAPER_CALENDAR !in optionalFeatures,
+            needsWeather = OptionalFeature.WALLPAPER_WEATHER !in optionalFeatures,
+        )
 
         Text(
             text = "電池のバーと図形",
@@ -948,6 +995,17 @@ private fun AddElementPanel(
             }
         }
     }
+}
+
+@Composable
+private fun InfoFeatureHint(needsCalendar: Boolean, needsWeather: Boolean) {
+    val names = listOfNotNull("予定".takeIf { needsCalendar }, "天気".takeIf { needsWeather })
+    if (names.isEmpty()) return
+    Text(
+        text = "ロック画面に出すには、設定で「壁紙に${names.joinToString("・")}」の表示をオンにしてください",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable
@@ -992,6 +1050,8 @@ private fun ElementInspectorPanel(
     onUpdateElement: (String, Boolean, (CanvasElement) -> CanvasElement) -> Unit,
     onFinishInspectorEdit: () -> Unit,
     onReplaceImage: (String) -> Unit,
+    onUseAsBackground: (String) -> Unit,
+    optionalFeatures: Set<OptionalFeature>,
     onBringForward: (String) -> Unit,
     onSendBackward: (String) -> Unit,
     onDuplicate: (String) -> Unit,
@@ -1057,6 +1117,9 @@ private fun ElementInspectorPanel(
                     "{weekday}" to "曜日",
                     "{battery}" to "電池残量（%）",
                     "{charging_status}" to "充電中かどうか",
+                    "{next_event}" to "次の予定",
+                    "{countdown}" to "予定までの時間",
+                    "{weather_temp}" to "気温",
                 ).forEach { (token, displayName) ->
                     FilterChip(
                         selected = element.text.contains(token),
@@ -1074,6 +1137,13 @@ private fun ElementInspectorPanel(
                     )
                 }
             }
+
+            InfoFeatureHint(
+                needsCalendar = OptionalFeature.WALLPAPER_CALENDAR !in optionalFeatures &&
+                    ("{next_event}" in element.text || "{countdown}" in element.text),
+                needsWeather = OptionalFeature.WALLPAPER_WEATHER !in optionalFeatures &&
+                    "{weather_temp}" in element.text,
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1251,6 +1321,17 @@ private fun ElementInspectorPanel(
                 Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("別の画像を選ぶ")
+            }
+            if (!element.isFullBackground()) {
+                OutlinedButton(
+                    onClick = { onUseAsBackground(element.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Outlined.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("画面全体の背景にする")
+                }
             }
             LabeledSlider(
                 label = "角丸",
@@ -1657,7 +1738,7 @@ private fun AddRuleDialog(
     var threshold by remember { mutableIntStateOf(20) }
     var bgColor by remember { mutableStateOf(0xFF2B0E17L) }
     val textElements = remember(elements) { elements.filterIsInstance<TextElement>() }
-    var targetElementId by remember(elements) { mutableStateOf(elements.firstOrNull()?.id ?: "") }
+    var targetElementId by remember(elements) { mutableStateOf(defaultRuleTarget(elements)) }
     var overrideText by remember { mutableStateOf("電池わずか · {battery}") }
     var targetVisible by remember { mutableStateOf(true) }
 
@@ -1713,7 +1794,7 @@ private fun AddRuleDialog(
                             selected = actionType == 1,
                             onClick = {
                                 actionType = 1
-                                targetElementId = textElements.first().id
+                                targetElementId = defaultRuleTarget(textElements)
                             },
                             label = { Text("文字を変更") },
                         )
@@ -1723,11 +1804,30 @@ private fun AddRuleDialog(
                             selected = actionType == 2,
                             onClick = {
                                 actionType = 2
-                                targetElementId = elements.first().id
+                                targetElementId = defaultRuleTarget(elements)
                             },
                             label = { Text("表示切替") },
                         )
                     }
+                }
+
+                if (actionType != 0) {
+                    Text("対象のパーツ", style = MaterialTheme.typography.labelMedium)
+                    (if (actionType == 1) textElements else elements)
+                        .sortedByDescending { it.zIndex }
+                        .forEach { target ->
+                            FilterChip(
+                                selected = targetElementId == target.id,
+                                onClick = { targetElementId = target.id },
+                                label = {
+                                    Text(
+                                        text = describeElement(target) + if (target.visible) "" else "（非表示）",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
                 }
 
                 when (actionType) {
@@ -1770,11 +1870,11 @@ private fun AddRuleDialog(
                     }
                     val action = when (actionType) {
                         1 -> RuleAction.OverrideElementText(
-                            elementId = targetElementId.ifBlank { textElements.firstOrNull()?.id ?: "" },
+                            elementId = targetElementId,
                             text = overrideText,
                         )
                         2 -> RuleAction.ToggleElementVisibility(
-                            elementId = targetElementId.ifBlank { elements.firstOrNull()?.id ?: "" },
+                            elementId = targetElementId,
                             visible = targetVisible,
                         )
                         else -> RuleAction.OverrideBackground(bgColor)
@@ -1912,6 +2012,11 @@ private fun ColorSwatchRow(
     }
 }
 
+/** Frontmost visible part that is not the background; the user can change it. */
+internal fun defaultRuleTarget(elements: List<CanvasElement>): String =
+    (elements.filter { it.visible && !it.isFullBackground() }.maxByOrNull { it.zIndex }
+        ?: elements.firstOrNull())?.id.orEmpty()
+
 private fun describeElement(element: CanvasElement): String = when (element) {
     is TextElement -> "テキスト: ${element.text.replace('\n', ' ').take(18)}"
     is BatteryGaugeElement -> when (element.style) {
@@ -1923,7 +2028,7 @@ private fun describeElement(element: CanvasElement): String = when (element) {
         ShapeType.CIRCLE -> "図形（円）"
         ShapeType.PILL -> "図形（ピル）"
     }
-    is ImageElement -> "画像パーツ"
+    is ImageElement -> if (element.isFullBackground()) "背景画像" else "画像パーツ"
 }
 
 private fun describeCondition(condition: RuleCondition): String = when (condition) {
