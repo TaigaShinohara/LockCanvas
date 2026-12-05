@@ -168,7 +168,12 @@ fun LockCanvasApp(
             onAddBatteryBadge = { viewModel.addBatteryBadgeElement() },
             onAddBatteryGauge = { style -> viewModel.addBatteryGaugeElement(style) },
             onAddShape = { shapeType -> viewModel.addShapeElement(shapeType) },
-            onImportImage = { uri, replaceId -> viewModel.importImageFromUri(uri, replaceId) },
+            onImportImage = { uri, replaceId, asBackground ->
+                viewModel.importImageFromUri(uri, replaceId, asBackground)
+            },
+            onUseAsBackground = viewModel::useImageAsBackground,
+            onAddInfoText = viewModel::addInfoTextElement,
+            optionalFeatures = optionalFeatures,
             onUpdateElement = { id, recordHistory, transform ->
                 viewModel.updateSelectedElement(id, recordHistory, transform)
             },

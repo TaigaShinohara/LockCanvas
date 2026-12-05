@@ -184,13 +184,39 @@ object EditorReducer {
         state: EditorUiState,
         element: CanvasElement,
     ): EditorUiState {
-        val nextZ = (state.design.elements.maxOfOrNull { it.zIndex } ?: -1) + 1
+        // Negative zIndex marks background layers, so new parts never go below zero.
+        val nextZ = ((state.design.elements.maxOfOrNull { it.zIndex } ?: -1) + 1).coerceAtLeast(0)
         val placed = element.withTransform(zIndex = nextZ)
         val newDesign = state.design.copy(elements = state.design.elements + placed)
         return pushDesignChange(
             state = state,
             newDesign = newDesign,
             selectedElementId = placed.id,
+        )
+    }
+
+    /** Makes [image] the one full-screen background, as a single undo step. */
+    fun setBackgroundImage(state: EditorUiState, image: ImageElement): EditorUiState {
+        val others = state.design.elements.filterNot { it.id == image.id || it.isFullBackground() }
+        val background = image.copy(
+            xFraction = CENTER_FRACTION,
+            yFraction = CENTER_FRACTION,
+            widthFraction = 1f,
+            heightFraction = 1f,
+            scale = 1f,
+            rotationDegrees = 0f,
+            cornerRadiusDp = 0f,
+            visible = true,
+            zIndex = minOf((others.minOfOrNull { it.zIndex } ?: 0) - 1, -10),
+        )
+        return pushDesignChange(
+            state = state,
+            newDesign = state.design.copy(
+                elements = listOf(background) + others,
+                // A freshly chosen photo is shown untinted.
+                tintBackgroundImage = false,
+            ),
+            selectedElementId = background.id,
         )
     }
 
@@ -319,3 +345,6 @@ object EditorReducer {
         return pushDesignChange(state, state.design.copy(rules = updated))
     }
 }
+
+fun CanvasElement.isFullBackground(): Boolean =
+    this is ImageElement && widthFraction >= 1f && heightFraction >= 1f

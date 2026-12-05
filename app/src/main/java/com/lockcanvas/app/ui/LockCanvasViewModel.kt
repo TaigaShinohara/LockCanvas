@@ -685,7 +685,11 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun importImageFromUri(sourceUri: Uri, replaceElementId: String? = null) {
+    fun importImageFromUri(
+        sourceUri: Uri,
+        replaceElementId: String? = null,
+        asBackground: Boolean = false,
+    ) {
         val session = editorSession
         viewModelScope.launch {
             fileOperations.withLock {
@@ -710,7 +714,12 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                             cornerRadiusDp = 20f,
                         )
                         _editorState.update {
-                            EditorReducer.addElement(it, image).copy(activeTab = EditorToolTab.EDIT)
+                            val next = if (asBackground) {
+                                EditorReducer.setBackgroundImage(it, image)
+                            } else {
+                                EditorReducer.addElement(it, image)
+                            }
+                            next.copy(activeTab = EditorToolTab.EDIT)
                         }
                     }
                 }
@@ -737,6 +746,33 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         val before = inspectorStart ?: return
         inspectorStart = null
         _editorState.update { EditorReducer.commitGestureSnapshot(it, before) }
+    }
+
+    fun useImageAsBackground(elementId: String) {
+        finishInspectorEdit()
+        _editorState.update { state ->
+            val image = state.design.elements.firstOrNull { it.id == elementId } as? ImageElement
+                ?: return@update state
+            EditorReducer.setBackgroundImage(state, image)
+        }
+    }
+
+    // --- Information parts ---
+
+    fun addInfoTextElement(template: String) {
+        val el = TextElement(
+            id = newElementId(),
+            xFraction = 0.5f,
+            yFraction = 0.66f,
+            text = template,
+            colorArgb = 0xFFF8FAFC,
+            fontSizeSp = 15f,
+            bold = true,
+            dynamicTemplate = true,
+        )
+        _editorState.update {
+            EditorReducer.addElement(it, el).copy(activeTab = EditorToolTab.EDIT)
+        }
     }
 
     fun duplicateElement(elementId: String) {

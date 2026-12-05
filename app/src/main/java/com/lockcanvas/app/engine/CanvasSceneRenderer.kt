@@ -67,7 +67,12 @@ class CanvasSceneRenderer(
     private val workClipPath = Path()
     private val textBounds = Rect()
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(8) {}
+    // Bounded by bytes: full-screen bitmaps and thumbnails differ widely in size.
+    private val bitmapCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 6).coerceAtMost(64L * 1024 * 1024).toInt(),
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
 
     fun drawScene(
         canvas: Canvas,
@@ -527,7 +532,8 @@ class CanvasSceneRenderer(
         val bounds = RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
         val alphaFactor = element.alpha.coerceIn(0f, 1f)
 
-        val bitmap = loadBitmapSafely(element.uriString)
+        val drawnScale = element.scale.coerceAtLeast(0.1f)
+        val bitmap = loadBitmapSafely(element.uriString, w * drawnScale, h * drawnScale)
         if (bitmap != null && !bitmap.isRecycled) {
             canvas.save()
             workClipPath.reset()
@@ -558,24 +564,18 @@ class CanvasSceneRenderer(
         return bounds
     }
 
-    private fun loadBitmapSafely(uriString: String): Bitmap? {
+    private fun loadBitmapSafely(uriString: String, targetWidth: Float, targetHeight: Float): Bitmap? {
         val ctx = context ?: return null
         if (uriString.isBlank()) return null
-        bitmapCache.get(uriString)?.let { cached ->
-            if (!cached.isRecycled) return cached
-        }
         return runCatching {
             val uri = Uri.parse(uriString)
             val resolver = ctx.contentResolver
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-            val maxDim = maxOf(opts.outWidth, opts.outHeight)
-            val sampleSize = if (maxDim > 512) {
-                var s = 1
-                while (maxDim / (s * 2) >= 512) s *= 2
-                s
-            } else {
-                1
+            val sampleSize = bitmapSampleSize(opts.outWidth, opts.outHeight, targetWidth, targetHeight)
+            val cacheKey = "$uriString@$sampleSize"
+            bitmapCache.get(cacheKey)?.let { cached ->
+                if (!cached.isRecycled) return@runCatching cached
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val rawBmp = resolver.openInputStream(uri)?.use {
@@ -583,7 +583,7 @@ class CanvasSceneRenderer(
             }
             val bmp = rawBmp?.let { CanvasImageStore.applyExifOrientation(resolver, uri, it) }
             if (bmp != null) {
-                bitmapCache.put(uriString, bmp)
+                bitmapCache.put(cacheKey, bmp)
             }
             bmp
         }.getOrNull()
@@ -686,4 +686,20 @@ class CanvasSceneRenderer(
         val outAlpha = (baseAlpha * alphaFactor).toInt().coerceIn(0, 255)
         return Color.argb(outAlpha, Color.red(argb), Color.green(argb), Color.blue(argb))
     }
+}
+
+/**
+ * Largest power-of-two downsampling that still center-crops into the target
+ * without upscaling. Both orientations are checked because EXIF rotation is
+ * applied after decoding.
+ */
+internal fun bitmapSampleSize(width: Int, height: Int, targetWidth: Float, targetHeight: Float): Int {
+    if (width <= 0 || height <= 0) return 1
+    val coverScale = maxOf(
+        targetWidth / width, targetHeight / height,
+        targetWidth / height, targetHeight / width,
+    )
+    var sample = 1
+    while (sample * 2 * coverScale <= 1f) sample *= 2
+    return sample
 }

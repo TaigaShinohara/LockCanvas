@@ -14,7 +14,8 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 internal object CanvasImageStore {
-    private const val MAX_SIDE = 1600
+    // Tall enough to fill a 1080x2400 lock screen without upscaling.
+    private const val MAX_SIDE = 2400
 
     fun importImage(context: Context, source: Uri): String? {
         val resolver = context.contentResolver
