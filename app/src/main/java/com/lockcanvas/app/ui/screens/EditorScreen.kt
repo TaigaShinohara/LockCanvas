@@ -74,6 +74,15 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Hexagon
+import androidx.compose.material.icons.outlined.ChangeHistory
+import androidx.compose.material.icons.outlined.Diamond
+import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.WavingHand
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,6 +110,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -125,6 +136,15 @@ import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.RuleEvaluator
+import com.lockcanvas.app.engine.SceneAnimation
+import com.lockcanvas.app.engine.SceneInteraction
+import com.lockcanvas.app.engine.TouchPoint
+import com.lockcanvas.app.model.AnalogClockElement
+import com.lockcanvas.app.model.BackgroundMode
+import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.ClockFaceStyle
+import com.lockcanvas.app.model.GaugeSource
+import com.lockcanvas.app.model.TextFont
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
@@ -170,6 +190,9 @@ fun EditorScreen(
     onAddBatteryBadge: () -> Unit,
     onAddBatteryGauge: (BatteryGaugeStyle) -> Unit,
     onAddShape: (ShapeType) -> Unit,
+    onAddAnalogClock: () -> Unit,
+    onAddProgressRing: () -> Unit,
+    onUpdateDesign: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
     onImportImage: (Uri, String?, Boolean) -> Unit,
     onUseAsBackground: (String) -> Unit,
     onAddInfoText: (String) -> Unit,
@@ -208,21 +231,41 @@ fun EditorScreen(
         RuleEvaluator.evaluate(state.design, effectiveSnapshot).matchedRuleIds
     }
 
-    var animationTimeSec by remember { mutableFloatStateOf(0f) }
+    // One clock drives every animation. It is read only while drawing, so a
+    // new frame repaints the canvas without recomposing the editor.
+    val clock = remember { mutableFloatStateOf(0f) }
     val showChargingAnimation = chargingAnimationEnabled && effectiveSnapshot.isCharging
-    LaunchedEffect(state.design.animationStyle, showChargingAnimation) {
-        if (state.design.animationStyle == AnimationStyle.NONE && !showChargingAnimation) {
-            animationTimeSec = 0f
-            return@LaunchedEffect
-        }
+    LaunchedEffect(Unit) {
         var startNanos = -1L
         while (true) {
             withFrameNanos { frameNanos ->
                 if (startNanos < 0L) startNanos = frameNanos
-                animationTimeSec = (frameNanos - startNanos) / 1_000_000_000f
+                clock.floatValue = (frameNanos - startNanos) / 1_000_000_000f
             }
         }
     }
+
+    // "Try it" mode: touches go to the design instead of the editor.
+    var previewMode by rememberSaveable { mutableStateOf(false) }
+    var wakeStartSec by remember { mutableFloatStateOf(-100_000f) }
+    val previewTouches = remember { mutableStateListOf<PreviewTouch>() }
+    val previewTaps = remember { mutableStateMapOf<String, Float>() }
+    val interactionProvider: () -> SceneInteraction = {
+        val now = clock.floatValue
+        SceneInteraction(
+            wakeElapsedSec = now - wakeStartSec,
+            touches = previewTouches.map { TouchPoint(it.xFraction, it.yFraction, now - it.timeSec) },
+            elementTapAges = previewTaps.mapValues { now - it.value },
+        )
+    }
+    val addPreviewTouch: (Float, Float, String?) -> Unit = { x, y, hitId ->
+        val now = clock.floatValue
+        previewTouches.removeAll { now - it.timeSec > SceneAnimation.TOUCH_LIFETIME_SEC }
+        previewTouches.add(PreviewTouch(x, y, now))
+        if (previewTouches.size > 18) previewTouches.removeAt(0)
+        if (hitId != null) previewTaps[hitId] = now
+    }
+    val replayEntrance: () -> Unit = { wakeStartSec = clock.floatValue }
 
     var pendingReplaceImageElementId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingImageAsBackground by rememberSaveable { mutableStateOf(false) }
@@ -242,7 +285,9 @@ fun EditorScreen(
     var showAddRuleDialog by remember { mutableStateOf(false) }
 
     val handleBackRequest: () -> Unit = {
-        if (state.activeTab != null) {
+        if (previewMode) {
+            previewMode = false
+        } else if (state.activeTab != null) {
             onSelectToolTab(null)
         } else if (state.hasUnsavedChanges) {
             showUnsavedDialog = true
@@ -370,7 +415,15 @@ fun EditorScreen(
                 InteractiveCanvasStage(
                     state = state,
                     snapshot = effectiveSnapshot,
-                    animationTimeSec = animationTimeSec,
+                    timeProvider = { clock.floatValue },
+                    interactionProvider = interactionProvider,
+                    liveSeconds = !state.simulatorEnabled,
+                    previewMode = previewMode,
+                    onTogglePreview = {
+                        previewMode = !previewMode
+                        if (previewMode) replayEntrance()
+                    },
+                    onPreviewTouch = addPreviewTouch,
                     showChargingAnimation = showChargingAnimation,
                     renderer = renderer,
                     onSelectElement = onSelectElement,
@@ -420,9 +473,11 @@ fun EditorScreen(
             }
 
             // Beginner-friendly 1-line operation hint (when panel is closed)
-            if (state.activeTab == null) {
-                val hintText = if (state.selectedElement != null) {
-                    "ドラッグで移動・2本指で拡縮・回転・「編集」で調整"
+            if (state.activeTab == null || previewMode) {
+                val hintText = if (previewMode) {
+                    "おためし中：画面をさわると、ロック画面と同じように反応します"
+                } else if (state.selectedElement != null) {
+                    "ドラッグで移動・2本指で拡縮・回転・「編集」で見た目と動きを調整"
                 } else {
                     "タップで選択・ドラッグで移動・「追加」でパーツ追加"
                 }
@@ -449,7 +504,7 @@ fun EditorScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp),
+                        .heightIn(max = 300.dp),
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -494,6 +549,8 @@ fun EditorScreen(
                                     onAddBatteryBadge = onAddBatteryBadge,
                                     onAddBatteryGauge = onAddBatteryGauge,
                                     onAddShape = onAddShape,
+                                    onAddAnalogClock = onAddAnalogClock,
+                                    onAddProgressRing = onAddProgressRing,
                                     onAddInfoText = onAddInfoText,
                                     optionalFeatures = optionalFeatures,
                                     onPickBackground = {
@@ -530,6 +587,8 @@ fun EditorScreen(
                                     },
                                     onUseAsBackground = onUseAsBackground,
                                     optionalFeatures = optionalFeatures,
+                                    onReplayEntrance = replayEntrance,
+                                    onPreviewTap = { id -> previewTaps[id] = clock.floatValue },
                                     onBringForward = onBringForward,
                                     onSendBackward = onSendBackward,
                                     onDuplicate = onDuplicateElement,
@@ -538,6 +597,9 @@ fun EditorScreen(
                                 EditorToolTab.BACKGROUND -> BackgroundAnimationPanel(
                                     state = state,
                                     onUpdateBackground = onUpdateBackground,
+                                    onUpdateDesign = onUpdateDesign,
+                                    onFinishEdit = onFinishInspectorEdit,
+                                    onPreviewTouch = { addPreviewTouch(0.5f, 0.5f, null) },
                                 )
                                 EditorToolTab.RULES -> ConditionalRulesPanel(
                                     state = state,
@@ -592,7 +654,7 @@ fun EditorScreen(
                     )
                     DockTabItem(
                         icon = Icons.Outlined.Palette,
-                        label = "背景/動き",
+                        label = "背景・演出",
                         selected = state.activeTab == EditorToolTab.BACKGROUND,
                         onClick = { onSelectToolTab(EditorToolTab.BACKGROUND) },
                     )
@@ -695,7 +757,12 @@ fun EditorScreen(
 private fun InteractiveCanvasStage(
     state: EditorUiState,
     snapshot: DynamicDataSnapshot,
-    animationTimeSec: Float,
+    timeProvider: () -> Float,
+    interactionProvider: () -> SceneInteraction,
+    liveSeconds: Boolean,
+    previewMode: Boolean,
+    onTogglePreview: () -> Unit,
+    onPreviewTouch: (Float, Float, String?) -> Unit,
     showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
     onSelectElement: (String?) -> Unit,
@@ -703,6 +770,7 @@ private fun InteractiveCanvasStage(
     onTransformGesture: (String, Float, Float, Float, Float) -> Unit,
     onEndGesture: () -> Unit,
 ) {
+    val latestPreviewMode by rememberUpdatedState(previewMode)
     val latestState by rememberUpdatedState(state)
     val latestSnapshot by rememberUpdatedState(snapshot)
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
@@ -737,6 +805,20 @@ private fun InteractiveCanvasStage(
                             design = latestState.design,
                             snapshot = latestSnapshot,
                         )
+                        if (latestPreviewMode) {
+                            onPreviewTouch(downPos.x / w, downPos.y / h, hit?.id)
+                            var lastTrailMs = down.uptimeMillis
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.pressed } ?: break
+                                if (change.uptimeMillis - lastTrailMs >= 70L) {
+                                    lastTrailMs = change.uptimeMillis
+                                    onPreviewTouch(change.position.x / w, change.position.y / h, null)
+                                }
+                                change.consume()
+                            }
+                            return@awaitEachGesture
+                        }
                         var activeId = hit?.id ?: latestState.selectedElementId
                         var gestureStarted = false
                         var totalMovement = 0f
@@ -801,11 +883,12 @@ private fun InteractiveCanvasStage(
                     width = size.width.toInt(),
                     height = size.height.toInt(),
                     design = state.design,
-                    snapshot = snapshot,
-                    animationTimeSec = animationTimeSec,
-                    selectedElementId = state.selectedElementId,
-                    showSafeAreaGuides = state.showSafeAreaGuides,
+                    snapshot = if (liveSeconds) snapshot.withLiveSeconds() else snapshot,
+                    animationTimeSec = timeProvider(),
+                    selectedElementId = if (previewMode) null else state.selectedElementId,
+                    showSafeAreaGuides = state.showSafeAreaGuides && !previewMode,
                     showChargingAnimation = showChargingAnimation,
+                    interaction = interactionProvider(),
                 )
             }
 
@@ -832,7 +915,39 @@ private fun InteractiveCanvasStage(
             }
         }
 
-            if (state.selectedElementId == null) {
+            Surface(
+                onClick = onTogglePreview,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+                shape = RoundedCornerShape(99.dp),
+                color = if (previewMode) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.Black.copy(alpha = 0.62f)
+                },
+                contentColor = if (previewMode) MaterialTheme.colorScheme.onPrimary else Color.White,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .padding(start = 10.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (previewMode) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (previewMode) "編集にもどる" else "ためす",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+
+            if (state.selectedElementId == null && !previewMode) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -923,6 +1038,8 @@ private fun AddElementPanel(
     onAddBatteryBadge: () -> Unit,
     onAddBatteryGauge: (BatteryGaugeStyle) -> Unit,
     onAddShape: (ShapeType) -> Unit,
+    onAddAnalogClock: () -> Unit,
+    onAddProgressRing: () -> Unit,
     onPickImage: () -> Unit,
     onPickBackground: () -> Unit,
     onAddInfoText: (String) -> Unit,
@@ -942,6 +1059,8 @@ private fun AddElementPanel(
         ) {
             QuickAddTile(Icons.Outlined.TextFields, "テキスト", onAddText)
             QuickAddTile(Icons.Outlined.Schedule, "時計・日付", onAddDynamicClock)
+            QuickAddTile(Icons.Outlined.AccessTime, "アナログ時計", onAddAnalogClock)
+            QuickAddTile(Icons.Outlined.WavingHand, "あいさつ") { onAddInfoText("{greeting}") }
             QuickAddTile(Icons.Outlined.BatteryChargingFull, "電池バッジ", onAddBatteryBadge)
             QuickAddTile(Icons.Outlined.Image, "画像を追加", onPickImage)
             QuickAddTile(Icons.Outlined.Wallpaper, "背景に写真", onPickBackground)
@@ -984,6 +1103,9 @@ private fun AddElementPanel(
             QuickAddTile(Icons.Outlined.AutoAwesome, "円形ゲージ") {
                 onAddBatteryGauge(BatteryGaugeStyle.CIRCULAR)
             }
+            QuickAddTile(Icons.Outlined.DonutLarge, "今日の進み", onAddProgressRing)
+            QuickAddTile(Icons.Outlined.StarBorder, "星") { onAddShape(ShapeType.STAR) }
+            QuickAddTile(Icons.Outlined.FavoriteBorder, "ハート") { onAddShape(ShapeType.HEART) }
             QuickAddTile(Icons.Outlined.AddBox, "角丸四角") {
                 onAddShape(ShapeType.RECTANGLE)
             }
@@ -993,6 +1115,9 @@ private fun AddElementPanel(
             QuickAddTile(Icons.Outlined.AddBox, "ピル型") {
                 onAddShape(ShapeType.PILL)
             }
+            QuickAddTile(Icons.Outlined.ChangeHistory, "三角") { onAddShape(ShapeType.TRIANGLE) }
+            QuickAddTile(Icons.Outlined.Hexagon, "六角形") { onAddShape(ShapeType.HEXAGON) }
+            QuickAddTile(Icons.Outlined.Diamond, "ひし形") { onAddShape(ShapeType.DIAMOND) }
         }
     }
 }
@@ -1052,6 +1177,8 @@ private fun ElementInspectorPanel(
     onReplaceImage: (String) -> Unit,
     onUseAsBackground: (String) -> Unit,
     optionalFeatures: Set<OptionalFeature>,
+    onReplayEntrance: () -> Unit,
+    onPreviewTap: (String) -> Unit,
     onBringForward: (String) -> Unit,
     onSendBackward: (String) -> Unit,
     onDuplicate: (String) -> Unit,
@@ -1059,7 +1186,7 @@ private fun ElementInspectorPanel(
 ) {
     if (element == null) {
         Text(
-            text = "キャンバス上の要素をタップして選択すると、ここで色・サイズ・テキストなどを編集できます。",
+            text = "上の画面でパーツをタップして選ぶと、ここで見た目と動きを変えられます。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp),
@@ -1082,6 +1209,25 @@ private fun ElementInspectorPanel(
             label = "削除",
             tint = MaterialTheme.colorScheme.error,
         ) { onDelete(element.id) }
+    }
+
+    // Two pages keep each one short: how it looks, and how it moves.
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    InspectorPageTabs(
+        page = page,
+        hasFx = !element.fx.isDefault,
+        onSelect = { page = it },
+    )
+    if (page == 1) {
+        ElementMotionSection(
+            element = element,
+            tiltEnabled = OptionalFeature.TILT in optionalFeatures,
+            onUpdateElement = onUpdateElement,
+            onFinishInspectorEdit = onFinishInspectorEdit,
+            onReplayEntrance = onReplayEntrance,
+            onPreviewTap = onPreviewTap,
+        )
+        return
     }
 
     // Type-specific properties
@@ -1120,6 +1266,10 @@ private fun ElementInspectorPanel(
                     "{next_event}" to "次の予定",
                     "{countdown}" to "予定までの時間",
                     "{weather_temp}" to "気温",
+                    "{greeting}" to "あいさつ",
+                    "{second}" to "秒",
+                    "{day_progress}" to "今日の経過（%）",
+                    "{year_left}" to "今年の残り日数",
                 ).forEach { (token, displayName) ->
                     FilterChip(
                         selected = element.text.contains(token),
@@ -1171,7 +1321,7 @@ private fun ElementInspectorPanel(
                 label = "文字サイズ",
                 valueText = "${element.fontSizeSp.roundToInt()}sp",
                 value = element.fontSizeSp,
-                valueRange = 10f..72f,
+                valueRange = 10f..140f,
                 onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { sp ->
                     onUpdateElement(element.id, false) { el ->
@@ -1190,9 +1340,99 @@ private fun ElementInspectorPanel(
                     }
                 },
             )
+
+            Text("書体", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    TextFont.SANS to "ゴシック",
+                    TextFont.SERIF to "明朝",
+                    TextFont.LIGHT to "ほそい",
+                    TextFont.CONDENSED to "スリム",
+                    TextFont.MONO to "等幅",
+                    TextFont.CURSIVE to "手書き風",
+                ).forEach { (font, label) ->
+                    FilterChip(
+                        selected = element.font == font,
+                        onClick = {
+                            onUpdateElement(element.id, true) { el ->
+                                if (el is TextElement) el.copy(font = font) else el
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            AdvancedSection(title = "もっと飾る（光・間隔・グラデーション）") {
+                LabeledSlider(
+                    label = "ネオンのように光らせる",
+                    valueText = if (element.glowDp <= 0f) "なし" else "${element.glowDp.roundToInt()}",
+                    value = element.glowDp,
+                    valueRange = 0f..24f,
+                    onValueChangeFinished = onFinishInspectorEdit,
+                    onValueChange = { v ->
+                        onUpdateElement(element.id, false) { el ->
+                            if (el is TextElement) el.copy(glowDp = if (v < 1f) 0f else v) else el
+                        }
+                    },
+                )
+                LabeledSlider(
+                    label = "文字の間隔",
+                    valueText = "${(element.letterSpacing * 100).roundToInt()}",
+                    value = element.letterSpacing,
+                    valueRange = 0f..0.5f,
+                    onValueChangeFinished = onFinishInspectorEdit,
+                    onValueChange = { v ->
+                        onUpdateElement(element.id, false) { el ->
+                            if (el is TextElement) el.copy(letterSpacing = v) else el
+                        }
+                    },
+                )
+                FreeColorRow(
+                    label = "グラデーション（下側の色）",
+                    colors = EditorColorSwatches.foregroundColors,
+                    selectedArgb = element.gradientColorArgb,
+                    autoLabel = "なし",
+                    onSelect = { argb ->
+                        onUpdateElement(element.id, true) { el ->
+                            if (el is TextElement) el.copy(gradientColorArgb = argb) else el
+                        }
+                    },
+                )
+            }
         }
 
         is BatteryGaugeElement -> {
+            Text("何を表すゲージ？", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    GaugeSource.BATTERY to "電池残量",
+                    GaugeSource.DAY_PROGRESS to "今日の進み",
+                    GaugeSource.YEAR_PROGRESS to "今年の進み",
+                    GaugeSource.HOUR_PROGRESS to "この1時間",
+                    GaugeSource.MINUTE_PROGRESS to "この1分",
+                ).forEach { (source, label) ->
+                    FilterChip(
+                        selected = element.source == source,
+                        onClick = {
+                            onUpdateElement(element.id, true) { el ->
+                                if (el is BatteryGaugeElement) el.copy(source = source) else el
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = element.style == BatteryGaugeStyle.BAR,
@@ -1248,11 +1488,21 @@ private fun ElementInspectorPanel(
         }
 
         is ShapeElement -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(
                     ShapeType.RECTANGLE to "四角",
                     ShapeType.CIRCLE to "円",
                     ShapeType.PILL to "ピル",
+                    ShapeType.STAR to "星",
+                    ShapeType.HEART to "ハート",
+                    ShapeType.TRIANGLE to "三角",
+                    ShapeType.HEXAGON to "六角形",
+                    ShapeType.DIAMOND to "ひし形",
                 ).forEach { (shapeType, label) ->
                     FilterChip(
                         selected = element.shapeType == shapeType,
@@ -1292,6 +1542,7 @@ private fun ElementInspectorPanel(
             )
             ColorSwatchRow(
                 label = "塗りつぶし",
+                allowAlpha = true,
                 colors = EditorColorSwatches.shapeFillColors,
                 selectedArgb = element.fillColorArgb,
                 onSelect = { argb ->
@@ -1307,6 +1558,109 @@ private fun ElementInspectorPanel(
                 onSelect = { argb ->
                     onUpdateElement(element.id, true) { el ->
                         if (el is ShapeElement) el.copy(strokeColorArgb = argb) else el
+                    }
+                },
+            )
+            AdvancedSection(title = "もっと飾る（光・グラデーション）") {
+                LabeledSlider(
+                    label = "まわりを光らせる",
+                    valueText = if (element.glowDp <= 0f) "なし" else "${element.glowDp.roundToInt()}",
+                    value = element.glowDp,
+                    valueRange = 0f..32f,
+                    onValueChangeFinished = onFinishInspectorEdit,
+                    onValueChange = { v ->
+                        onUpdateElement(element.id, false) { el ->
+                            if (el is ShapeElement) el.copy(glowDp = if (v < 1f) 0f else v) else el
+                        }
+                    },
+                )
+                FreeColorRow(
+                    label = "グラデーション（下側の色）",
+                    colors = EditorColorSwatches.foregroundColors,
+                    selectedArgb = element.fillColor2Argb,
+                    autoLabel = "なし",
+                    allowAlpha = true,
+                    onSelect = { argb ->
+                        onUpdateElement(element.id, true) { el ->
+                            if (el is ShapeElement) el.copy(fillColor2Argb = argb) else el
+                        }
+                    },
+                )
+            }
+        }
+
+        is AnalogClockElement -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    ClockFaceStyle.MINIMAL to "針だけ",
+                    ClockFaceStyle.TICKS to "目盛り",
+                    ClockFaceStyle.NUMERALS to "数字",
+                ).forEach { (face, label) ->
+                    FilterChip(
+                        selected = element.faceStyle == face,
+                        onClick = {
+                            onUpdateElement(element.id, true) { el ->
+                                if (el is AnalogClockElement) el.copy(faceStyle = face) else el
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+                FilterChip(
+                    selected = element.showSeconds,
+                    onClick = {
+                        onUpdateElement(element.id, true) { el ->
+                            if (el is AnalogClockElement) el.copy(showSeconds = !el.showSeconds) else el
+                        }
+                    },
+                    label = { Text("秒針") },
+                )
+            }
+            LabeledSlider(
+                label = "大きさ",
+                valueText = "${(element.sizeFraction * 100).roundToInt()}%",
+                value = element.sizeFraction,
+                valueRange = 0.2f..0.95f,
+                onValueChangeFinished = onFinishInspectorEdit,
+                onValueChange = { v ->
+                    onUpdateElement(element.id, false) { el ->
+                        if (el is AnalogClockElement) el.copy(sizeFraction = v) else el
+                    }
+                },
+            )
+            ColorSwatchRow(
+                label = "針の色",
+                colors = EditorColorSwatches.foregroundColors,
+                selectedArgb = element.handColorArgb,
+                onSelect = { argb ->
+                    onUpdateElement(element.id, true) { el ->
+                        if (el is AnalogClockElement) el.copy(handColorArgb = argb) else el
+                    }
+                },
+            )
+            ColorSwatchRow(
+                label = "秒針の色",
+                colors = EditorColorSwatches.foregroundColors,
+                selectedArgb = element.accentColorArgb,
+                onSelect = { argb ->
+                    onUpdateElement(element.id, true) { el ->
+                        if (el is AnalogClockElement) el.copy(accentColorArgb = argb) else el
+                    }
+                },
+            )
+            ColorSwatchRow(
+                label = "文字盤の色",
+                allowAlpha = true,
+                colors = EditorColorSwatches.shapeFillColors,
+                selectedArgb = element.faceColorArgb,
+                onSelect = { argb ->
+                    onUpdateElement(element.id, true) { el ->
+                        if (el is AnalogClockElement) el.copy(faceColorArgb = argb) else el
                     }
                 },
             )
@@ -1385,8 +1739,21 @@ private fun ElementInspectorPanel(
 private fun BackgroundAnimationPanel(
     state: EditorUiState,
     onUpdateBackground: (Long, Long, Boolean, AnimationStyle) -> Unit,
+    onUpdateDesign: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
+    onFinishEdit: () -> Unit,
+    onPreviewTouch: () -> Unit,
 ) {
     val design = state.design
+    SceneFxSection(
+        design = design,
+        onUpdateDesign = onUpdateDesign,
+        onFinishEdit = onFinishEdit,
+        onPreviewTouch = onPreviewTouch,
+    )
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    PanelSectionLabel("背景")
+    SkyModeRow(design = design, onUpdateDesign = onUpdateDesign)
+    if (design.backgroundMode == BackgroundMode.TIME_OF_DAY) return
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1434,32 +1801,6 @@ private fun BackgroundAnimationPanel(
                 )
             },
         )
-    }
-
-    Text(
-        text = "アニメーション",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            AnimationStyle.NONE to "なし（最省電力）",
-            AnimationStyle.FLOATING_PARTICLES to "パーティクル",
-            AnimationStyle.PULSE_GLOW to "パルスグロー",
-        ).forEach { (style, label) ->
-            FilterChip(
-                selected = design.animationStyle == style,
-                onClick = {
-                    onUpdateBackground(
-                        design.backgroundColorArgb,
-                        design.secondaryBackgroundColorArgb,
-                        design.backgroundGradientEnabled,
-                        style,
-                    )
-                },
-                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-            )
-        }
     }
 }
 
@@ -1741,6 +2082,7 @@ private fun AddRuleDialog(
     var targetElementId by remember(elements) { mutableStateOf(defaultRuleTarget(elements)) }
     var overrideText by remember { mutableStateOf("電池わずか · {battery}") }
     var targetVisible by remember { mutableStateOf(true) }
+    var ruleAnimation by remember { mutableStateOf(AnimationStyle.RAIN) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1751,7 +2093,10 @@ private fun AddRuleDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("どんなとき", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FilterChip(
                         selected = conditionType == 0,
                         onClick = { conditionType = 0 },
@@ -1767,6 +2112,31 @@ private fun AddRuleDialog(
                         onClick = { conditionType = 2 },
                         label = { Text("夜間") },
                     )
+                    FilterChip(
+                        selected = conditionType == 3,
+                        onClick = {
+                            conditionType = 3
+                            actionType = 3
+                            ruleAnimation = AnimationStyle.RAIN
+                        },
+                        label = { Text("雨の日") },
+                    )
+                    FilterChip(
+                        selected = conditionType == 4,
+                        onClick = {
+                            conditionType = 4
+                            actionType = 3
+                            ruleAnimation = AnimationStyle.SNOW
+                        },
+                        label = { Text("雪の日") },
+                    )
+                }
+                if (conditionType >= 3) {
+                    Text(
+                        text = "設定で「壁紙に天気」の表示をオンにすると働きます",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
 
                 if (conditionType == 0) {
@@ -1779,7 +2149,7 @@ private fun AddRuleDialog(
                     )
                 }
 
-                Text("アクション (THEN)", style = MaterialTheme.typography.labelMedium)
+                Text("どうする", style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1788,6 +2158,11 @@ private fun AddRuleDialog(
                         selected = actionType == 0,
                         onClick = { actionType = 0 },
                         label = { Text("背景色を変更") },
+                    )
+                    FilterChip(
+                        selected = actionType == 3,
+                        onClick = { actionType = 3 },
+                        label = { Text("演出を変える") },
                     )
                     if (textElements.isNotEmpty()) {
                         FilterChip(
@@ -1811,7 +2186,7 @@ private fun AddRuleDialog(
                     }
                 }
 
-                if (actionType != 0) {
+                if (actionType == 1 || actionType == 2) {
                     Text("対象のパーツ", style = MaterialTheme.typography.labelMedium)
                     (if (actionType == 1) textElements else elements)
                         .sortedByDescending { it.zIndex }
@@ -1857,6 +2232,7 @@ private fun AddRuleDialog(
                             Switch(checked = targetVisible, onCheckedChange = { targetVisible = it })
                         }
                     }
+                    3 -> FxOptionRow(sceneEffectOptions, ruleAnimation) { ruleAnimation = it }
                 }
             }
         },
@@ -1866,6 +2242,8 @@ private fun AddRuleDialog(
                     val condition = when (conditionType) {
                         0 -> RuleCondition.BatteryBelow(threshold)
                         1 -> RuleCondition.IsCharging
+                        3 -> RuleCondition.WeatherIs(DynamicDataSnapshot.WEATHER_RAIN)
+                        4 -> RuleCondition.WeatherIs(DynamicDataSnapshot.WEATHER_SNOW)
                         else -> RuleCondition.NightTime(startHour = 21, endHour = 6)
                     }
                     val action = when (actionType) {
@@ -1877,11 +2255,14 @@ private fun AddRuleDialog(
                             elementId = targetElementId,
                             visible = targetVisible,
                         )
+                        3 -> RuleAction.SetAnimation(ruleAnimation)
                         else -> RuleAction.OverrideBackground(bgColor)
                     }
                     val ruleName = when (conditionType) {
                         0 -> "バッテリー${threshold}%未満"
                         1 -> "充電中モード"
+                        3 -> "雨の日"
+                        4 -> "雪の日"
                         else -> "夜間モード (21:00-06:00)"
                     }
                     onAddRule(
@@ -1966,51 +2347,19 @@ private fun ColorSwatchRow(
     colors: List<Long>,
     selectedArgb: Long,
     onSelect: (Long) -> Unit,
+    allowAlpha: Boolean = false,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            colors.forEach { argb ->
-                val isSelected = argb == selectedArgb
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb.toInt()))
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            shape = CircleShape,
-                        )
-                        .clickable { onSelect(argb) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
+    FreeColorRow(
+        label = label,
+        colors = colors,
+        selectedArgb = selectedArgb,
+        onSelect = onSelect,
+        allowAlpha = allowAlpha,
+    )
 }
+
+/** A touch made in "try it" mode, timed on the editor's animation clock. */
+private class PreviewTouch(val xFraction: Float, val yFraction: Float, val timeSec: Float)
 
 /** Frontmost visible part that is not the background; the user can change it. */
 internal fun defaultRuleTarget(elements: List<CanvasElement>): String =
@@ -2020,15 +2369,21 @@ internal fun defaultRuleTarget(elements: List<CanvasElement>): String =
 private fun describeElement(element: CanvasElement): String = when (element) {
     is TextElement -> "テキスト: ${element.text.replace('\n', ' ').take(18)}"
     is BatteryGaugeElement -> when (element.style) {
-        BatteryGaugeStyle.BAR -> "バッテリーバー"
-        BatteryGaugeStyle.CIRCULAR -> "円形バッテリーゲージ"
+        BatteryGaugeStyle.BAR -> if (element.source == GaugeSource.BATTERY) "バッテリーバー" else "進みぐあいバー"
+        BatteryGaugeStyle.CIRCULAR -> if (element.source == GaugeSource.BATTERY) "円形バッテリーゲージ" else "進みぐあいリング"
     }
     is ShapeElement -> when (element.shapeType) {
         ShapeType.RECTANGLE -> "図形（四角）"
         ShapeType.CIRCLE -> "図形（円）"
         ShapeType.PILL -> "図形（ピル）"
+        ShapeType.STAR -> "図形（星）"
+        ShapeType.HEART -> "図形（ハート）"
+        ShapeType.TRIANGLE -> "図形（三角）"
+        ShapeType.HEXAGON -> "図形（六角形）"
+        ShapeType.DIAMOND -> "図形（ひし形）"
     }
     is ImageElement -> if (element.isFullBackground()) "背景画像" else "画像パーツ"
+    is AnalogClockElement -> "アナログ時計"
 }
 
 private fun describeCondition(condition: RuleCondition): String = when (condition) {
@@ -2037,7 +2392,13 @@ private fun describeCondition(condition: RuleCondition): String = when (conditio
     is RuleCondition.NightTime -> "夜間(${condition.startHour}時-${condition.endHour}時)"
     is RuleCondition.DateRange ->
         "期間(${condition.startMonth}/${condition.startDay}-${condition.endMonth}/${condition.endDay})"
-    is RuleCondition.WeatherIs -> "天気：${condition.kind}"
+    is RuleCondition.WeatherIs -> when (condition.kind) {
+        DynamicDataSnapshot.WEATHER_RAIN -> "雨の日"
+        DynamicDataSnapshot.WEATHER_SNOW -> "雪の日"
+        DynamicDataSnapshot.WEATHER_CLEAR -> "晴れの日"
+        DynamicDataSnapshot.WEATHER_CLOUDY -> "くもりの日"
+        else -> "天気：${condition.kind}"
+    }
     is RuleCondition.EventWithin -> "次の予定まで${condition.minutes}分以内"
 }
 
@@ -2045,4 +2406,6 @@ private fun describeAction(action: RuleAction): String = when (action) {
     is RuleAction.OverrideBackground -> "背景色変更"
     is RuleAction.OverrideElementText -> "テキスト変更"
     is RuleAction.ToggleElementVisibility -> if (action.visible) "要素を表示" else "要素を非表示"
+    is RuleAction.SetAnimation -> "演出を「${sceneEffectLabel(action.style)}」に"
+    is RuleAction.OverrideElementColor -> "パーツの色を変更"
 }

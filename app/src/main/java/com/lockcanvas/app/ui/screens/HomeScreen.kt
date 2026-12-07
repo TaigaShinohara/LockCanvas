@@ -70,6 +70,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.engine.CanvasSceneRenderer
+import com.lockcanvas.app.engine.SceneAnimation
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
@@ -98,6 +102,23 @@ fun HomeScreen(
     }
 
     var pendingDeleteDesign by remember { mutableStateOf<CanvasDesign?>(null) }
+
+    // Shared clock for the moving thumbnails, read only while drawing and
+    // advanced at about 30 fps so the gallery stays light.
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var startNanos = -1L
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos < 0L) startNanos = frameNanos
+                if (frameNanos - lastNanos >= 32_000_000L) {
+                    lastNanos = frameNanos
+                    clock.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+                }
+            }
+        }
+    }
 
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -177,6 +198,7 @@ fun HomeScreen(
                     isActive = isActive,
                     isWallpaperActive = isWallpaperActive,
                     renderer = thumbnailRenderer,
+                    timeProvider = { clock.floatValue },
                     onClick = { onOpenEditor(design) },
                     onSetActive = { onSetActiveDesign(design.id) },
                     onDuplicate = { onDuplicateDesign(design.id) },
@@ -270,12 +292,14 @@ private fun DesignThumbnailCard(
     isActive: Boolean,
     isWallpaperActive: Boolean,
     renderer: CanvasSceneRenderer,
+    timeProvider: () -> Float,
     onClick: () -> Unit,
     onSetActive: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val isAnimated = remember(design) { SceneAnimation.frameIntervalMs(design) != null }
 
     Card(
         modifier = Modifier
@@ -309,8 +333,8 @@ private fun DesignThumbnailCard(
                             width = size.width.toInt(),
                             height = size.height.toInt(),
                             design = design,
-                            snapshot = snapshot,
-                            animationTimeSec = 1.2f,
+                            snapshot = if (isAnimated) snapshot.withLiveSeconds() else snapshot,
+                            animationTimeSec = if (isAnimated) timeProvider() + 1.2f else 1.2f,
                             selectedElementId = null,
                             showSafeAreaGuides = false,
                             showChargingAnimation = chargingAnimationEnabled,
@@ -378,14 +402,25 @@ private fun DesignThumbnailCard(
                     .padding(start = 12.dp, end = 2.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = design.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = design.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (design.description.isNotBlank()) {
+                        Text(
+                            text = design.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                }
 
                 Box {
                     IconButton(

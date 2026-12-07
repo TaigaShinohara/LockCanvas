@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -22,6 +23,12 @@ import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.RuleEvaluator
+import com.lockcanvas.app.engine.SceneAnimation
+import com.lockcanvas.app.engine.SceneInteraction
+import com.lockcanvas.app.engine.TouchPoint
+import com.lockcanvas.app.model.ElementFx
+import com.lockcanvas.app.model.TapReaction
+import com.lockcanvas.app.model.TouchEffect
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.PresetDesigns
@@ -64,6 +71,15 @@ class LockCanvasWallpaperService : WallpaperService() {
         private var animationJob: Job? = null
         private var animationStartNanos: Long = System.nanoTime()
         private var lastColorSignature: ColorSignature? = null
+
+        // Interaction state: when the screen last woke (for entrance
+        // animations) and what was touched recently. Both only keep the
+        // frame loop alive for a moment, then the wallpaper rests again.
+        private var wakeStartNanos: Long = System.nanoTime()
+        private var transientUntilNanos: Long = 0L
+        private val recentTouches = ArrayDeque<RecordedTouch>()
+        private val elementTapNanos = HashMap<String, Long>()
+        private var lastTrailNanos: Long = 0L
 
         private val featureSettings by lazy { FeatureSettings.getInstance(applicationContext) }
         private var environmentData = EnvironmentDataProvider.DisplayData()
@@ -123,6 +139,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                         refreshStickyBatteryState()
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
+                        if (action == Intent.ACTION_SCREEN_ON) markWake()
                         syncTilt()
                         restartEnvironmentUpdates()
                     }
@@ -147,6 +164,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 WallpaperLauncher.onLegacyEngineConnected()
                 registeredLegacyEngine = true
             }
+            setTouchEventsEnabled(true)
             refreshStickyBatteryState()
             observeActiveDesign()
             engineScope.launch {
@@ -198,6 +216,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             engineVisible = visible
             if (visible) {
+                markWake()
                 registerReceiversIfNeeded()
                 syncTilt()
                 refreshStickyBatteryState()
@@ -213,6 +232,83 @@ class LockCanvasWallpaperService : WallpaperService() {
                 unregisterTiltSafely()
                 stopEnvironmentUpdates()
             }
+        }
+
+        /** Restarts entrance animations; called whenever the lock screen comes into view. */
+        private fun markWake() {
+            val now = System.nanoTime()
+            wakeStartNanos = now
+            recentTouches.clear()
+            elementTapNanos.clear()
+            val entranceEnd = SceneAnimation.entranceEndSec(activeDesign)
+            if (entranceEnd > 0f) keepAnimatingFor(entranceEnd + 0.1f, now)
+        }
+
+        private fun keepAnimatingFor(seconds: Float, now: Long = System.nanoTime()) {
+            transientUntilNanos = maxOf(transientUntilNanos, now + (seconds * 1_000_000_000L).toLong())
+        }
+
+        private val transientActive: Boolean get() = System.nanoTime() < transientUntilNanos
+
+        override fun onTouchEvent(event: MotionEvent) {
+            super.onTouchEvent(event)
+            if (!engineVisible || surfaceWidth <= 0 || surfaceHeight <= 0) return
+            val design = activeDesign
+            if (!SceneAnimation.reactsToTouch(design)) return
+            val now = System.nanoTime()
+            val x = event.x / surfaceWidth
+            val y = event.y / surfaceHeight
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    recordTouch(x, y, now)
+                    if (design.elements.any { it.fx.tap != TapReaction.NONE }) {
+                        val hit = renderer.hitTestElement(
+                            touchX = event.x,
+                            touchY = event.y,
+                            width = surfaceWidth,
+                            height = surfaceHeight,
+                            design = design,
+                            snapshot = currentSnapshot(),
+                        )
+                        if (hit != null && hit.fx.tap != TapReaction.NONE) elementTapNanos[hit.id] = now
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    // A dragged finger leaves a trail, sampled sparsely.
+                    if (design.touchEffect == TouchEffect.NONE || now - lastTrailNanos < 70_000_000L) return
+                    recordTouch(x, y, now)
+                }
+                else -> return
+            }
+            keepAnimatingFor(maxOf(SceneAnimation.TOUCH_LIFETIME_SEC, ElementFx.TAP_DURATION_SEC) + 0.1f, now)
+            syncAnimationLoop()
+        }
+
+        private fun recordTouch(x: Float, y: Float, now: Long) {
+            lastTrailNanos = now
+            recentTouches.addLast(RecordedTouch(x, y, now))
+            while (recentTouches.size > MAX_TOUCHES) recentTouches.removeFirst()
+        }
+
+        private fun currentInteraction(): SceneInteraction {
+            val now = System.nanoTime()
+            while (recentTouches.isNotEmpty() &&
+                (now - recentTouches.first().nanos) / 1e9f >= SceneAnimation.TOUCH_LIFETIME_SEC
+            ) {
+                recentTouches.removeFirst()
+            }
+            elementTapNanos.values.removeAll { (now - it) / 1e9f >= ElementFx.TAP_DURATION_SEC }
+            val wakeElapsed = (now - wakeStartNanos) / 1e9f
+            if (recentTouches.isEmpty() && elementTapNanos.isEmpty() &&
+                wakeElapsed >= SceneAnimation.entranceEndSec(activeDesign)
+            ) {
+                return SceneInteraction.NONE
+            }
+            return SceneInteraction(
+                wakeElapsedSec = wakeElapsed,
+                touches = recentTouches.map { TouchPoint(it.x, it.y, (now - it.nanos) / 1e9f) },
+                elementTapAges = elementTapNanos.mapValues { (now - it.value) / 1e9f },
+            )
         }
 
         private fun syncTilt() {
@@ -274,7 +370,9 @@ class LockCanvasWallpaperService : WallpaperService() {
         private fun observeActiveDesign() {
             engineScope.launch {
                 repository.activeDesignFlow.collect { design ->
+                    val changed = design.id != activeDesign.id
                     activeDesign = design
+                    if (changed) markWake()
                     restartEnvironmentUpdates()
                     maybeNotifyColorsChanged()
                     val startedLoop = syncAnimationLoop()
@@ -331,12 +429,12 @@ class LockCanvasWallpaperService : WallpaperService() {
             }
         }
 
+        /** Rules can switch the scene effect, so the interval follows the effective design. */
+        private fun designFrameIntervalMs(): Long? = SceneAnimation.frameIntervalMs(resolveEffectiveDesign())
+
         private fun shouldAnimateNow(): Boolean =
-            WallpaperFramePolicy.shouldRunAnimationLoop(
-                isVisible = engineVisible && isInteractive,
-                hasValidSurface = isSurfaceValid,
-                animationStyle = activeDesign.animationStyle,
-            ) || (engineVisible && isInteractive && isSurfaceValid && chargingAnimation)
+            engineVisible && isInteractive && isSurfaceValid &&
+                (chargingAnimation || transientActive || designFrameIntervalMs() != null)
 
         private fun syncAnimationLoop(): Boolean {
             if (!shouldAnimateNow()) {
@@ -349,14 +447,15 @@ class LockCanvasWallpaperService : WallpaperService() {
             animationJob = engineScope.launch {
                 while (isActive && shouldAnimateNow()) {
                     drawFrame(currentAnimationTimeSec())
-                    val intervalMs = WallpaperFramePolicy.frameIntervalMs(activeDesign.animationStyle)
-                        ?: if (chargingAnimation) {
-                            WallpaperFramePolicy.ANIMATED_FRAME_INTERVAL_MS
-                        } else {
-                            break
-                        }
+                    val intervalMs = if (chargingAnimation || transientActive) {
+                        SceneAnimation.FRAME_INTERVAL_MS
+                    } else {
+                        designFrameIntervalMs() ?: break
+                    }
                     delay(intervalMs)
                 }
+                // Leave the scene at rest, not on the last frame of a fading effect.
+                if (isActive) drawFrame(0f)
             }
             return true
         }
@@ -367,12 +466,7 @@ class LockCanvasWallpaperService : WallpaperService() {
         }
 
         private fun currentAnimationTimeSec(): Float {
-            if (
-                WallpaperFramePolicy.frameIntervalMs(activeDesign.animationStyle) == null &&
-                !chargingAnimation
-            ) {
-                return 0f
-            }
+            if (animationJob?.isActive != true && !shouldAnimateNow()) return 0f
             return ((System.nanoTime() - animationStartNanos) / 1_000_000_000.0).toFloat()
         }
 
@@ -498,6 +592,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     parallaxX = parallaxX,
                     parallaxY = parallaxY,
                     showChargingAnimation = chargingAnimation,
+                    interaction = currentInteraction(),
                 )
             } finally {
                 runCatching {
@@ -505,6 +600,12 @@ class LockCanvasWallpaperService : WallpaperService() {
                 }
             }
         }
+    }
+
+    private class RecordedTouch(val x: Float, val y: Float, val nanos: Long)
+
+    private companion object {
+        const val MAX_TOUCHES = 18
     }
 
     private data class ColorSignature(

@@ -22,7 +22,7 @@ sealed interface ScreenRoute {
 enum class EditorToolTab(val label: String) {
     ADD("追加"),
     EDIT("編集"),
-    BACKGROUND("背景/動き"),
+    BACKGROUND("背景・演出"),
     RULES("自動切替"),
     LAYERS("重なり順"),
 }
@@ -77,6 +77,7 @@ data class EditorUiState(
         return liveSnapshot.copy(
             timeText = "%02d:00".format(clampedHour),
             hourOfDay = clampedHour,
+            minuteOfHour = 0,
             batteryPercent = clampedBattery,
             isCharging = simulatedIsCharging,
             chargingLabel = label,
@@ -229,12 +230,7 @@ object EditorReducer {
         val nextZ = (state.design.elements.maxOfOrNull { it.zIndex } ?: 0) + 1
         val offsetX = (source.xFraction + 0.035f).coerceIn(0.05f, 0.95f)
         val offsetY = (source.yFraction + 0.035f).coerceIn(0.05f, 0.95f)
-        val copy: CanvasElement = when (source) {
-            is TextElement -> source.copy(id = newId, xFraction = offsetX, yFraction = offsetY, zIndex = nextZ)
-            is BatteryGaugeElement -> source.copy(id = newId, xFraction = offsetX, yFraction = offsetY, zIndex = nextZ)
-            is ShapeElement -> source.copy(id = newId, xFraction = offsetX, yFraction = offsetY, zIndex = nextZ)
-            is ImageElement -> source.copy(id = newId, xFraction = offsetX, yFraction = offsetY, zIndex = nextZ)
-        }
+        val copy = source.withId(newId).withPosition(offsetX, offsetY).withTransform(zIndex = nextZ)
         val newDesign = state.design.copy(elements = state.design.elements + copy)
         return pushDesignChange(
             state = state,
@@ -312,6 +308,21 @@ object EditorReducer {
         }
         if (!changed) return state
         val newDesign = state.design.copy(elements = updated)
+        return if (recordHistory) {
+            pushDesignChange(state, newDesign)
+        } else {
+            state.copy(design = newDesign, hasUnsavedChanges = true)
+        }
+    }
+
+    /** Changes design-wide settings such as the scene effect. */
+    fun updateDesign(
+        state: EditorUiState,
+        recordHistory: Boolean = true,
+        transform: (CanvasDesign) -> CanvasDesign,
+    ): EditorUiState {
+        val newDesign = transform(state.design)
+        if (newDesign == state.design) return state
         return if (recordHistory) {
             pushDesignChange(state, newDesign)
         } else {
