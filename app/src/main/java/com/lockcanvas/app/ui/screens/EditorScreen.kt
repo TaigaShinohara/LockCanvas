@@ -341,6 +341,12 @@ fun EditorScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                        } else {
+                            Text(
+                                text = "保存済み",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 },
@@ -360,7 +366,11 @@ fun EditorScreen(
                     IconButton(onClick = onToggleSafeAreaGuides) {
                         Icon(
                             imageVector = Icons.Outlined.GridOn,
-                            contentDescription = "セーフエリア表示切替",
+                            contentDescription = if (state.showSafeAreaGuides) {
+                                "時計や通知を避ける案内を隠す"
+                            } else {
+                                "時計や通知を避ける案内を表示"
+                            },
                             tint = if (state.showSafeAreaGuides) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -1900,6 +1910,14 @@ private fun ConditionalRulesPanel(
         }
     }
 
+    if (state.design.rules.size > 1) {
+        Text(
+            text = "複数のルールが当てはまるときは上から順に重ねます。同じ場所を変えるルールは、下にあるものが優先されます。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
     if (state.design.rules.isEmpty()) {
         Text(
             text = "ルールがありません。「ルールを追加」からバッテリー低下や夜間の自動切り替えを設定できます。",
@@ -1940,7 +1958,7 @@ private fun ConditionalRulesPanel(
                             }
                         }
                         Text(
-                            text = "${describeCondition(rule.condition)} → ${describeAction(rule.action)}",
+                            text = "${describeCondition(rule.condition)} → ${describeAction(rule.action, state.design.elements)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2402,10 +2420,14 @@ private fun describeCondition(condition: RuleCondition): String = when (conditio
     is RuleCondition.EventWithin -> "次の予定まで${condition.minutes}分以内"
 }
 
-private fun describeAction(action: RuleAction): String = when (action) {
-    is RuleAction.OverrideBackground -> "背景色変更"
-    is RuleAction.OverrideElementText -> "テキスト変更"
-    is RuleAction.ToggleElementVisibility -> if (action.visible) "要素を表示" else "要素を非表示"
-    is RuleAction.SetAnimation -> "演出を「${sceneEffectLabel(action.style)}」に"
-    is RuleAction.OverrideElementColor -> "パーツの色を変更"
+private fun describeAction(action: RuleAction, elements: List<CanvasElement>): String {
+    fun target(id: String) = elements.firstOrNull { it.id == id }?.let(::describeElement) ?: "パーツ"
+    return when (action) {
+        is RuleAction.OverrideBackground -> "背景色を変更"
+        is RuleAction.OverrideElementText -> "${target(action.elementId)}の文字を変更"
+        is RuleAction.ToggleElementVisibility ->
+            "${target(action.elementId)}を" + if (action.visible) "表示" else "非表示"
+        is RuleAction.SetAnimation -> "演出を「${sceneEffectLabel(action.style)}」に"
+        is RuleAction.OverrideElementColor -> "${target(action.elementId)}の色を変更"
+    }
 }

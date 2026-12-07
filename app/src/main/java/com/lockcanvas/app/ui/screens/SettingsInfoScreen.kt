@@ -120,36 +120,6 @@ fun SettingsInfoScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("壁紙の設定画面を開く")
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    TextButton(
-                        onClick = onReplayOnboarding,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Text("初回ガイドをもう一度見る")
-                    }
-
-                    TextButton(
-                        onClick = { showResetDialog = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Restore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "デザインを初期状態に戻す",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
         },
@@ -199,6 +169,41 @@ fun SettingsInfoScreen(
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
             OptionalFeatureSection(optionalFeatures, onSetOptionalFeature)
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            SettingsSectionLabel("ヘルプ", MaterialTheme.colorScheme.primary)
+            TextButton(
+                onClick = onReplayOnboarding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(48.dp),
+            ) {
+                Text("初回ガイドをもう一度見る")
+            }
+            SettingsSectionLabel("取り消せない操作", MaterialTheme.colorScheme.error)
+            TextButton(
+                onClick = { showResetDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Restore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "デザインを初期状態に戻す",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
@@ -352,5 +357,15 @@ private fun SpecListItem(
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String, color: androidx.compose.ui.graphics.Color) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = color,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }

@@ -1,6 +1,9 @@
 package com.lockcanvas.app.ui
 
 import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.ConditionalRule
+import com.lockcanvas.app.model.RuleAction
+import com.lockcanvas.app.model.RuleCondition
 import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.TextElement
 import org.junit.Assert.assertEquals
@@ -114,5 +117,30 @@ class EditorReducerTest {
         assertFalse(noneSnapped.snappedY)
         assertEquals(0.25f, noneSnapped.xFraction, 0.0001f)
         assertEquals(0.80f, noneSnapped.yFraction, 0.0001f)
+    }
+
+    @Test
+    fun deletingAPartRemovesOnlyTheRulesAimedAtItAndUndoBringsThemBack() {
+        fun rule(id: String, action: RuleAction) =
+            ConditionalRule(id = id, name = id, condition = RuleCondition.IsCharging, action = action)
+        val initial = baseState()
+        val withRules = initial.copy(
+            design = initial.design.copy(
+                rules = listOf(
+                    rule("hide_b", RuleAction.ToggleElementVisibility("el_b", false)),
+                    rule("text_b", RuleAction.OverrideElementText("el_b", "x")),
+                    rule("color_b", RuleAction.OverrideElementColor("el_b", 0xFFFF0000)),
+                    rule("color_c", RuleAction.OverrideElementColor("el_c", 0xFFFF0000)),
+                    rule("night_bg", RuleAction.OverrideBackground(0xFF000000)),
+                ),
+            ),
+        )
+
+        val deleted = EditorReducer.deleteElement(withRules, "el_b")
+
+        assertFalse(deleted.design.elements.any { it.id == "el_b" })
+        assertEquals(listOf("color_c", "night_bg"), deleted.design.rules.map { it.id })
+        assertTrue(deleted.hasUnsavedChanges)
+        assertEquals(withRules.design, EditorReducer.undo(deleted).design)
     }
 }
