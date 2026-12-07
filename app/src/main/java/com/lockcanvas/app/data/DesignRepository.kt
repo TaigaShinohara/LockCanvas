@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.model.ShowcasePresets
 import com.lockcanvas.app.model.RuleCondition
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.model.ShapeElement
@@ -118,7 +119,18 @@ internal fun addNewPresets(saved: List<CanvasDesign>): List<CanvasDesign> {
     val seen = savedIds + setOf(
         PresetDesigns.ID_MINIMAL_CLOCK, PresetDesigns.ID_CYBER_NEON, PresetDesigns.ID_NIGHT_ZEN,
     ) + introducedTogether.filter { group -> group.any(savedIds::contains) }.flatten()
-    return saved + PresetDesigns.all().filterNot { it.id in seen }
+    return saved + PresetDesigns.all().filterNot { it.id in seen || it.id in ShowcasePresets.ids }
+}
+
+/**
+ * Showcase templates arrive right after the first design so that people who
+ * already use the app notice them; nothing they made is moved or changed.
+ */
+internal fun addShowcasePresets(saved: List<CanvasDesign>): List<CanvasDesign> {
+    val savedIds = saved.mapTo(mutableSetOf()) { it.id }
+    val missing = ShowcasePresets.all().filterNot { it.id in savedIds }
+    if (missing.isEmpty() || saved.isEmpty()) return saved + missing
+    return saved.take(1) + missing + saved.drop(1)
 }
 
 internal fun updateLegacyWeatherFallback(design: CanvasDesign): CanvasDesign {
@@ -194,22 +206,26 @@ private object PresetCatalogMigration : DataMigration<Preferences> {
     private val catalogKey = booleanPreferencesKey("preset_catalog_018_migrated")
     private val weatherKey = booleanPreferencesKey("preset_weather_fallback_migrated")
     private val clockKey = booleanPreferencesKey("preset_clock_layout_migrated")
+    private val showcaseKey = booleanPreferencesKey("preset_showcase_020_migrated")
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        currentData[catalogKey] != true || currentData[weatherKey] != true || currentData[clockKey] != true
+        currentData[catalogKey] != true || currentData[weatherKey] != true ||
+            currentData[clockKey] != true || currentData[showcaseKey] != true
 
     override suspend fun migrate(currentData: Preferences): Preferences =
         currentData.toMutablePreferences().apply {
             val addPresets = this[catalogKey] != true
             val updateWeather = this[weatherKey] != true
             val updateClock = this[clockKey] != true
+            val addShowcase = this[showcaseKey] != true
             this[DESIGNS_JSON_KEY]?.let { json ->
                 val saved = runCatching { LockCanvasJson.decodeFromString<List<CanvasDesign>>(json) }
                     .getOrNull()
                 if (saved != null) {
                     val catalog = if (addPresets) addNewPresets(saved) else saved
                     val weather = if (updateWeather) catalog.map(::updateLegacyWeatherFallback) else catalog
-                    val migrated = if (updateClock) weather.map(::updateLegacyClockLayout) else weather
+                    val clock = if (updateClock) weather.map(::updateLegacyClockLayout) else weather
+                    val migrated = if (addShowcase) addShowcasePresets(clock) else clock
                     if (migrated != saved) this[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(migrated)
                 }
             }
@@ -226,6 +242,7 @@ private object PresetCatalogMigration : DataMigration<Preferences> {
             this[catalogKey] = true
             this[weatherKey] = true
             this[clockKey] = true
+            this[showcaseKey] = true
         }
 
     override suspend fun cleanUp() = Unit

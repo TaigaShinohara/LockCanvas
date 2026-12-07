@@ -10,10 +10,10 @@ class PresetDesignsTest {
     @Test
     fun presetsAreValidAndPlacedInSafeLockScreenBand() {
         val presets = PresetDesigns.all()
-        assertEquals(9, presets.size)
+        assertEquals(16, presets.size)
 
         val ids = presets.map { it.id }.toSet()
-        assertEquals(9, ids.size)
+        assertEquals(16, ids.size)
 
         for (preset in presets) {
             assertTrue("Preset name should not be blank", preset.name.isNotBlank())

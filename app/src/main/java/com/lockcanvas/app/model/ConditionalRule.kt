@@ -74,4 +74,19 @@ sealed class RuleAction {
         val elementId: String,
         val visible: Boolean,
     ) : RuleAction()
+
+    /** Swaps the scene effect, e.g. rain on the screen while it rains outside. */
+    @Serializable
+    @SerialName("set_animation")
+    data class SetAnimation(
+        val style: AnimationStyle,
+    ) : RuleAction()
+
+    /** Recolors a text, shape, gauge or clock part. */
+    @Serializable
+    @SerialName("override_element_color")
+    data class OverrideElementColor(
+        val elementId: String,
+        val colorArgb: Long,
+    ) : RuleAction()
 }

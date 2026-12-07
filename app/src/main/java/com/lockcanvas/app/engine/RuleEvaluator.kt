@@ -1,6 +1,12 @@
 package com.lockcanvas.app.engine
 
+import com.lockcanvas.app.model.AnalogClockElement
+import com.lockcanvas.app.model.BackgroundMode
+import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.CanvasElement
+import com.lockcanvas.app.model.ImageElement
+import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ConditionalRule
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.RuleAction
@@ -24,6 +30,23 @@ object TemplateFormatter {
             .replace("{weather_temp}", snapshot.weatherTempText)
             .replace("{next_event}", snapshot.nextEventText)
             .replace("{countdown}", formatCountdown(snapshot.minutesToNextEvent))
+            .replace("{hour}", "%02d".format(snapshot.hourOfDay))
+            .replace("{minute}", "%02d".format(snapshot.minuteOfHour))
+            .replace("{second}", "%02d".format(snapshot.secondOfMinute.toInt().coerceIn(0, 59)))
+            .replace("{year}", snapshot.year.toString())
+            .replace("{month}", snapshot.monthOfYear.toString())
+            .replace("{day}", snapshot.dayOfMonth.toString())
+            .replace("{day_progress}", "${(snapshot.dayProgress * 100f).toInt()}%")
+            .replace("{year_progress}", "${(snapshot.yearProgress * 100f).toInt()}%")
+            .replace("{year_left}", snapshot.daysLeftInYear.toString())
+            .replace("{greeting}", greeting(snapshot.hourOfDay))
+    }
+
+    fun greeting(hourOfDay: Int): String = when (hourOfDay) {
+        in 5..9 -> "おはよう"
+        in 10..16 -> "こんにちは"
+        in 17..21 -> "こんばんは"
+        else -> "おやすみなさい"
     }
 
     fun formatCountdown(minutesToNextEvent: Int): String {
@@ -44,6 +67,8 @@ object RuleEvaluator {
         var effectiveBgColor = design.backgroundColorArgb
         var effectiveGradientEnabled = design.backgroundGradientEnabled
         var tintBackgroundImage = design.tintBackgroundImage
+        var backgroundMode = design.backgroundMode
+        var animationStyle = design.animationStyle
         val effectiveElements = design.elements.toMutableList()
         val matchedIds = mutableListOf<String>()
 
@@ -57,6 +82,16 @@ object RuleEvaluator {
                     effectiveBgColor = action.colorArgb
                     effectiveGradientEnabled = false
                     tintBackgroundImage = true
+                    backgroundMode = BackgroundMode.STATIC
+                }
+                is RuleAction.SetAnimation -> animationStyle = action.style
+                is RuleAction.OverrideElementColor -> {
+                    for (i in effectiveElements.indices) {
+                        val el = effectiveElements[i]
+                        if (el.id == action.elementId) {
+                            effectiveElements[i] = el.withMainColor(action.colorArgb)
+                        }
+                    }
                 }
                 is RuleAction.OverrideElementText -> {
                     for (i in effectiveElements.indices) {
@@ -82,6 +117,8 @@ object RuleEvaluator {
             backgroundGradientEnabled = effectiveGradientEnabled,
             elements = effectiveElements,
             tintBackgroundImage = tintBackgroundImage,
+            backgroundMode = backgroundMode,
+            animationStyle = animationStyle,
         )
         return EffectiveDesign(
             design = effectiveDesign,
@@ -130,4 +167,13 @@ object RuleEvaluator {
         rule: ConditionalRule,
         snapshot: DynamicDataSnapshot,
     ): Boolean = rule.enabled && matches(rule.condition, snapshot)
+}
+
+/** The color a user would call "the color" of a part. Images have none. */
+fun CanvasElement.withMainColor(colorArgb: Long): CanvasElement = when (this) {
+    is TextElement -> copy(colorArgb = colorArgb)
+    is ShapeElement -> copy(fillColorArgb = colorArgb)
+    is BatteryGaugeElement -> copy(activeColorArgb = colorArgb)
+    is AnalogClockElement -> copy(handColorArgb = colorArgb)
+    is ImageElement -> this
 }

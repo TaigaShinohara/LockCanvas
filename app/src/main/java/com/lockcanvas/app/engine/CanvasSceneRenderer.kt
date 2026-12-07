@@ -10,7 +10,6 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -19,16 +18,20 @@ import android.net.Uri
 import android.util.LruCache
 import java.util.Locale
 import com.lockcanvas.app.data.CanvasImageStore
-import com.lockcanvas.app.model.AnimationStyle
+import com.lockcanvas.app.model.AnalogClockElement
+import com.lockcanvas.app.model.BackgroundMode
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.CanvasElement
+import com.lockcanvas.app.model.ClockFaceStyle
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.model.TextFont
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -65,7 +68,17 @@ class CanvasSceneRenderer(
 
     private val workRect = RectF()
     private val workClipPath = Path()
+    private val shapePath = Path()
     private val textBounds = Rect()
+    private val effects = SceneEffectPainter()
+    private val pose = ElementPose()
+    private val hsv = FloatArray(3)
+    private val typefaces = HashMap<Int, Typeface>()
+
+    // Per-part modifiers set while that part is drawn (see MotionMath).
+    private var frameAlpha = 1f
+    private var frameHue = 0f
+    private var frameTextReveal = 1f
 
     // Bounded by bytes: full-screen bitmaps and thumbnails differ widely in size.
     private val bitmapCache = object : LruCache<String, Bitmap>(
@@ -86,13 +99,14 @@ class CanvasSceneRenderer(
         parallaxX: Float = 0f,
         parallaxY: Float = 0f,
         showChargingAnimation: Boolean = false,
+        interaction: SceneInteraction = SceneInteraction.NONE,
     ) {
         if (width <= 0 || height <= 0) return
 
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
         val effective = RuleEvaluator.evaluate(design, snapshot).design
 
-        drawBackground(canvas, width, height, effective)
+        drawBackground(canvas, width, height, effective, snapshot, animationTimeSec)
 
         val sortedElements = effective.elements
             .filter { it.visible }
@@ -102,7 +116,9 @@ class CanvasSceneRenderer(
         val hasFullBackground = backgroundImage != null &&
             backgroundImage.widthFraction >= 1f && backgroundImage.heightFraction >= 1f
         if (!hasFullBackground) {
-            drawAnimationOverlay(canvas, width, height, effective, animationTimeSec)
+            effects.drawEffect(
+                canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
+            )
         }
         for (element in sortedElements) {
             canvas.save()
@@ -123,15 +139,35 @@ class CanvasSceneRenderer(
             } else {
                 parallaxY * height * 0.007f
             }
-            canvas.translate(cx + shiftX, cy + shiftY)
+            val fx = element.fx
+            MotionMath.compute(
+                out = pose,
+                fx = fx,
+                timeSec = animationTimeSec,
+                wakeElapsedSec = interaction.wakeElapsedSec,
+                tapAgeSec = interaction.elementTapAges[element.id],
+                unit = unitScale,
+                width = width.toFloat(),
+                height = height.toFloat(),
+                xFraction = element.xFraction,
+            )
+            frameAlpha = pose.alpha
+            frameHue = pose.hueShift
+            frameTextReveal = pose.textReveal
+            canvas.translate(
+                cx + shiftX + pose.dx + parallaxX * width * 0.06f * fx.tiltDepth,
+                cy + shiftY + pose.dy + parallaxY * height * 0.035f * fx.tiltDepth,
+            )
             if (isBackgroundLayer && (parallaxX != 0f || parallaxY != 0f)) {
                 canvas.scale(1.09f, 1.09f)
             }
-            if (element.rotationDegrees != 0f) {
-                canvas.rotate(element.rotationDegrees)
+            val rotation = element.rotationDegrees + pose.rotation
+            if (rotation != 0f) {
+                canvas.rotate(rotation)
             }
-            if (element.scale != 1f) {
-                canvas.scale(element.scale, element.scale)
+            val scale = element.scale * pose.scale
+            if (scale != 1f) {
+                canvas.scale(scale, scale)
             }
 
             val elementBounds = when (element) {
@@ -139,17 +175,29 @@ class CanvasSceneRenderer(
                 is TextElement -> drawText(canvas, unitScale, element, snapshot)
                 is BatteryGaugeElement -> drawBatteryGauge(canvas, width, height, unitScale, element, snapshot)
                 is ImageElement -> drawImage(canvas, width, height, unitScale, element)
+                is AnalogClockElement -> drawAnalogClock(canvas, width, unitScale, element, snapshot)
             }
+            frameAlpha = 1f
+            frameHue = 0f
+            frameTextReveal = 1f
 
             if (selectedElementId != null && element.id == selectedElementId) {
                 drawSelectionBox(canvas, elementBounds, unitScale)
             }
             canvas.restore()
             if (hasFullBackground && element === backgroundImage) {
-                if (effective.tintBackgroundImage) drawBackground(canvas, width, height, effective, alpha = 175)
-                drawAnimationOverlay(canvas, width, height, effective, animationTimeSec)
+                if (effective.tintBackgroundImage) {
+                    drawBackground(canvas, width, height, effective, snapshot, animationTimeSec, alpha = 175)
+                }
+                effects.drawEffect(
+                    canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
+                )
             }
         }
+
+        effects.drawTouchEffect(
+            canvas, width, height, effective.touchEffect, effective.effectColorArgb, interaction.touches,
+        )
 
         if (snapshot.isCharging && showChargingAnimation) {
             drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec)
@@ -292,8 +340,14 @@ class CanvasSceneRenderer(
         width: Int,
         height: Int,
         design: CanvasDesign,
+        snapshot: DynamicDataSnapshot,
+        animationTimeSec: Float,
         alpha: Int = 255,
     ) {
+        if (design.backgroundMode == BackgroundMode.TIME_OF_DAY && alpha == 255) {
+            effects.drawSky(canvas, width, height, snapshot, animationTimeSec)
+            return
+        }
         val primary = design.backgroundColorArgb.toInt()
         if (design.backgroundGradientEnabled) {
             val secondary = design.secondaryBackgroundColorArgb.toInt()
@@ -315,58 +369,6 @@ class CanvasSceneRenderer(
         bgPaint.alpha = 255
     }
 
-    private fun drawAnimationOverlay(
-        canvas: Canvas,
-        width: Int,
-        height: Int,
-        design: CanvasDesign,
-        animationTimeSec: Float,
-    ) {
-        when (design.animationStyle) {
-            AnimationStyle.NONE -> return
-            AnimationStyle.PULSE_GLOW -> {
-                val pulse = 0.5f + 0.5f * sin(animationTimeSec * 1.15f)
-                val radius = min(width, height) * (0.42f + 0.08f * pulse)
-                val alpha = (26 + (28 * pulse).toInt()).coerceIn(0, 255)
-                val centerColor = Color.argb(alpha, 100, 210, 255)
-                val edgeColor = Color.argb(0, 100, 210, 255)
-                fxPaint.shader = RadialGradient(
-                    width * 0.5f,
-                    height * 0.52f,
-                    radius.coerceAtLeast(1f),
-                    centerColor,
-                    edgeColor,
-                    Shader.TileMode.CLAMP,
-                )
-                canvas.drawCircle(width * 0.5f, height * 0.52f, radius, fxPaint)
-                fxPaint.shader = null
-            }
-            AnimationStyle.FLOATING_PARTICLES -> {
-                fxPaint.shader = null
-                val particleCount = 18
-                for (i in 0 until particleCount) {
-                    val seed = (i + 1) * 1.6180339f
-                    val baseX = ((seed * 97.3f) % 1f)
-                    val baseY = ((seed * 53.7f) % 1f)
-                    val speed = 0.015f + (i % 5) * 0.006f
-                    val driftX = sin(animationTimeSec * 0.6f + seed * 6.28f) * 0.025f
-                    val y = (baseY - animationTimeSec * speed) % 1f
-                    val normalizedY = if (y < 0f) y + 1f else y
-                    val normalizedX = (baseX + driftX).coerceIn(0.02f, 0.98f)
-                    val radius = (2.2f + (i % 4) * 1.4f) * (width / 390f).coerceAtLeast(0.5f)
-                    val twinkle = 0.45f + 0.55f * sin(animationTimeSec * 1.4f + i * 0.9f)
-                    val alpha = (28 + (56 * twinkle).toInt()).coerceIn(10, 120)
-                    fxPaint.color = if (i % 2 == 0) {
-                        Color.argb(alpha, 100, 210, 255)
-                    } else {
-                        Color.argb(alpha, 192, 132, 252)
-                    }
-                    canvas.drawCircle(normalizedX * width, normalizedY * height, radius, fxPaint)
-                }
-            }
-        }
-    }
-
     private fun drawShape(
         canvas: Canvas,
         width: Int,
@@ -381,7 +383,37 @@ class CanvasSceneRenderer(
         fillPaint.color = applyAlpha(element.fillColorArgb.toInt(), alphaFactor)
         strokePaint.color = applyAlpha(element.strokeColorArgb.toInt(), alphaFactor)
         strokePaint.strokeWidth = (element.strokeWidthDp * unitScale).coerceAtLeast(0f)
+        if (element.fillColor2Argb != 0L) {
+            fillPaint.shader = LinearGradient(
+                0f, -h / 2f, 0f, h / 2f,
+                fillPaint.color, applyAlpha(element.fillColor2Argb.toInt(), alphaFactor),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        if (element.glowDp > 0f) {
+            val glowSource = if (Color.alpha(strokePaint.color) > 0 && strokePaint.strokeWidth > 0f) {
+                element.strokeColorArgb
+            } else {
+                element.fillColorArgb
+            }
+            val glowColor = applyAlpha(glowSource.toInt() or 0xFF000000.toInt(), alphaFactor)
+            fillPaint.setShadowLayer(element.glowDp * unitScale, 0f, 0f, glowColor)
+            strokePaint.setShadowLayer(element.glowDp * unitScale, 0f, 0f, glowColor)
+        }
+        val bounds = drawShapeOutline(canvas, element, w, h, unitScale)
+        fillPaint.shader = null
+        fillPaint.clearShadowLayer()
+        strokePaint.clearShadowLayer()
+        return bounds
+    }
 
+    private fun drawShapeOutline(
+        canvas: Canvas,
+        element: ShapeElement,
+        w: Float,
+        h: Float,
+        unitScale: Float,
+    ): RectF {
         return when (element.shapeType) {
             ShapeType.CIRCLE -> {
                 val radius = min(w, h) / 2f
@@ -409,7 +441,37 @@ class CanvasSceneRenderer(
                 }
                 RectF(workRect)
             }
+            ShapeType.STAR, ShapeType.HEART, ShapeType.TRIANGLE, ShapeType.HEXAGON, ShapeType.DIAMOND -> {
+                ShapePaths.build(shapePath, element.shapeType, w, h)
+                canvas.drawPath(shapePath, fillPaint)
+                if (strokePaint.strokeWidth > 0f && Color.alpha(strokePaint.color) > 0) {
+                    strokePaint.strokeJoin = Paint.Join.ROUND
+                    canvas.drawPath(shapePath, strokePaint)
+                }
+                RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
+            }
         }
+    }
+
+    private fun typefaceFor(font: TextFont, bold: Boolean): Typeface {
+        val key = font.ordinal * 2 + if (bold) 1 else 0
+        return typefaces.getOrPut(key) {
+            val style = if (bold) Typeface.BOLD else Typeface.NORMAL
+            when (font) {
+                TextFont.SANS -> if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                TextFont.SERIF -> Typeface.create(Typeface.SERIF, style)
+                TextFont.MONO -> Typeface.create(Typeface.MONOSPACE, style)
+                TextFont.CONDENSED -> Typeface.create("sans-serif-condensed", style)
+                TextFont.LIGHT -> Typeface.create(if (bold) "sans-serif-light" else "sans-serif-thin", Typeface.NORMAL)
+                TextFont.CURSIVE -> Typeface.create("cursive", style)
+            }
+        }
+    }
+
+    private fun configureTextPaint(element: TextElement, unitScale: Float) {
+        textPaint.textSize = (element.fontSizeSp * unitScale).coerceAtLeast(6f)
+        textPaint.typeface = typefaceFor(element.font, element.bold)
+        textPaint.letterSpacing = element.letterSpacing.coerceIn(-0.1f, 1f)
     }
 
     private fun drawText(
@@ -424,30 +486,65 @@ class CanvasSceneRenderer(
             element.text
         }
         val lines = resolvedText.split('\n')
+        val alphaFactor = element.alpha.coerceIn(0f, 1f)
 
-        textPaint.color = applyAlpha(element.colorArgb.toInt(), element.alpha.coerceIn(0f, 1f))
-        textPaint.textSize = (element.fontSizeSp * unitScale).coerceAtLeast(6f)
-        textPaint.typeface = if (element.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        textPaint.setShadowLayer(
-            4f * unitScale,
-            0f,
-            1.5f * unitScale,
-            Color.argb((110 * element.alpha.coerceIn(0f, 1f)).toInt(), 0, 0, 0),
-        )
+        textPaint.color = applyAlpha(element.colorArgb.toInt(), alphaFactor)
+        configureTextPaint(element, unitScale)
+        if (element.glowDp > 0f) {
+            textPaint.setShadowLayer(
+                element.glowDp * unitScale,
+                0f,
+                0f,
+                applyAlpha(element.colorArgb.toInt() or 0xFF000000.toInt(), alphaFactor),
+            )
+        } else {
+            textPaint.setShadowLayer(
+                4f * unitScale,
+                0f,
+                1.5f * unitScale,
+                Color.argb((110 * alphaFactor * frameAlpha).toInt(), 0, 0, 0),
+            )
+        }
+        // Typewriter entrance: only the first part of the text is drawn yet.
+        var remaining = if (frameTextReveal >= 1f) {
+            Int.MAX_VALUE
+        } else {
+            (resolvedText.length * frameTextReveal).toInt()
+        }
 
         val fm = textPaint.fontMetrics
         val lineHeight = (fm.descent - fm.ascent) * 1.15f
         val totalHeight = lineHeight * lines.size
         var maxLineWidth = 0f
 
+        if (element.gradientColorArgb != 0L) {
+            val paintAlpha = Color.alpha(textPaint.color)
+            textPaint.shader = LinearGradient(
+                0f, -totalHeight / 2f, 0f, totalHeight / 2f,
+                textPaint.color or 0xFF000000.toInt(),
+                applyAlpha(element.gradientColorArgb.toInt(), 1f) or 0xFF000000.toInt(),
+                Shader.TileMode.CLAMP,
+            )
+            textPaint.alpha = paintAlpha
+        }
         var baselineY = -totalHeight / 2f - fm.ascent
         for (line in lines) {
             val lw = textPaint.measureText(line)
             if (lw > maxLineWidth) maxLineWidth = lw
-            canvas.drawText(line, 0f, baselineY, textPaint)
+            if (remaining >= line.length) {
+                canvas.drawText(line, 0f, baselineY, textPaint)
+            } else if (remaining > 0) {
+                // Keep the typed part where it will end up once the line is complete.
+                textPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(line, 0, remaining, -lw / 2f, baselineY, textPaint)
+                textPaint.textAlign = Paint.Align.CENTER
+            }
+            remaining = (remaining - line.length - 1).coerceAtLeast(0)
             baselineY += lineHeight
         }
         textPaint.clearShadowLayer()
+        textPaint.shader = null
+        textPaint.letterSpacing = 0f
 
         val halfW = (maxLineWidth / 2f).coerceAtLeast(16f * unitScale)
         val halfH = (totalHeight / 2f).coerceAtLeast(12f * unitScale)
@@ -465,7 +562,8 @@ class CanvasSceneRenderer(
         val w = (element.widthFraction * width).coerceAtLeast(24f)
         val h = (element.heightFraction * height).coerceAtLeast(12f)
         val alphaFactor = element.alpha.coerceIn(0f, 1f)
-        val fraction = (snapshot.batteryPercent.coerceIn(0, 100) / 100f)
+        val fraction = gaugeFraction(element.source, snapshot)
+        val percentLabel = "${(fraction * 100f).toInt()}%"
 
         return when (element.style) {
             BatteryGaugeStyle.BAR -> {
@@ -482,7 +580,7 @@ class CanvasSceneRenderer(
                 }
 
                 if (element.showLabel) {
-                    val label = "${snapshot.batteryPercent}%"
+                    val label = percentLabel
                     textPaint.color = applyAlpha(element.textColorArgb.toInt(), alphaFactor)
                     textPaint.textSize = (h * 0.62f).coerceIn(10f * unitScale, 18f * unitScale)
                     textPaint.typeface = Typeface.DEFAULT_BOLD
@@ -507,7 +605,7 @@ class CanvasSceneRenderer(
                 canvas.drawArc(workRect, -90f, 360f * fraction, false, strokePaint)
 
                 if (element.showLabel) {
-                    val label = "${snapshot.batteryPercent}%"
+                    val label = percentLabel
                     textPaint.color = applyAlpha(element.textColorArgb.toInt(), alphaFactor)
                     textPaint.textSize = (diameter * 0.24f).coerceAtLeast(12f * unitScale)
                     textPaint.typeface = Typeface.DEFAULT_BOLD
@@ -545,7 +643,7 @@ class CanvasSceneRenderer(
             val drawW = bitmap.width * scale
             val drawH = bitmap.height * scale
             val dest = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
-            fillPaint.alpha = (255 * alphaFactor).toInt().coerceIn(0, 255)
+            fillPaint.alpha = (255 * alphaFactor * frameAlpha).toInt().coerceIn(0, 255)
             canvas.drawBitmap(bitmap, null, dest, fillPaint)
             fillPaint.alpha = 255
             canvas.restore()
@@ -563,6 +661,93 @@ class CanvasSceneRenderer(
         }
         return bounds
     }
+
+    private fun drawAnalogClock(
+        canvas: Canvas,
+        width: Int,
+        unitScale: Float,
+        element: AnalogClockElement,
+        snapshot: DynamicDataSnapshot,
+    ): RectF {
+        val radius = (element.sizeFraction * width / 2f).coerceAtLeast(16f)
+        val alphaFactor = element.alpha.coerceIn(0f, 1f)
+        val hand = applyAlpha(element.handColorArgb.toInt(), alphaFactor)
+        val accent = applyAlpha(element.accentColorArgb.toInt(), alphaFactor)
+
+        fillPaint.color = applyAlpha(element.faceColorArgb.toInt(), alphaFactor)
+        if (Color.alpha(fillPaint.color) > 0) canvas.drawCircle(0f, 0f, radius, fillPaint)
+
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        if (element.faceStyle != ClockFaceStyle.MINIMAL) {
+            for (i in 0 until 60) {
+                val major = i % 5 == 0
+                if (!major && element.faceStyle == ClockFaceStyle.NUMERALS) continue
+                val angle = i * 6f * (PI / 180.0)
+                val outer = radius * 0.93f
+                val inner = radius * (if (major) 0.82f else 0.89f)
+                strokePaint.color = applyAlpha(element.handColorArgb.toInt(), alphaFactor * (if (major) 0.9f else 0.4f))
+                strokePaint.strokeWidth = (if (major) 2.2f else 1f) * unitScale
+                canvas.drawLine(
+                    (sin(angle) * inner).toFloat(), (-cos(angle) * inner).toFloat(),
+                    (sin(angle) * outer).toFloat(), (-cos(angle) * outer).toFloat(),
+                    strokePaint,
+                )
+            }
+        }
+        if (element.faceStyle == ClockFaceStyle.NUMERALS) {
+            textPaint.color = hand
+            textPaint.textSize = radius * 0.2f
+            textPaint.typeface = Typeface.DEFAULT_BOLD
+            for (n in intArrayOf(12, 3, 6, 9)) {
+                val angle = n * 30f * (PI / 180.0)
+                val label = n.toString()
+                textPaint.getTextBounds(label, 0, label.length, textBounds)
+                canvas.drawText(
+                    label,
+                    (sin(angle) * radius * 0.66f).toFloat(),
+                    (-cos(angle) * radius * 0.66f).toFloat() + textBounds.height() / 2f,
+                    textPaint,
+                )
+            }
+        }
+
+        val seconds = snapshot.secondOfMinute
+        val minutes = snapshot.minuteOfHour + seconds / 60f
+        val hours = (snapshot.hourOfDay % 12) + minutes / 60f
+        drawClockHand(canvas, hours * 30f, radius * 0.50f, 5.5f * unitScale, hand)
+        drawClockHand(canvas, minutes * 6f, radius * 0.76f, 3.6f * unitScale, hand)
+        if (element.showSeconds) {
+            drawClockHand(canvas, seconds * 6f, radius * 0.84f, 1.6f * unitScale, accent, tail = radius * 0.16f)
+        }
+        strokePaint.strokeCap = Paint.Cap.BUTT
+        fillPaint.color = if (element.showSeconds) accent else hand
+        canvas.drawCircle(0f, 0f, 4.2f * unitScale, fillPaint)
+        return RectF(-radius, -radius, radius, radius)
+    }
+
+    private fun drawClockHand(
+        canvas: Canvas,
+        degrees: Float,
+        length: Float,
+        strokeWidth: Float,
+        color: Int,
+        tail: Float = 0f,
+    ) {
+        val angle = degrees * (PI / 180.0)
+        val sx = sin(angle).toFloat()
+        val cy = -cos(angle).toFloat()
+        strokePaint.color = color
+        strokePaint.strokeWidth = strokeWidth
+        canvas.drawLine(-sx * tail, -cy * tail, sx * length, cy * length, strokePaint)
+    }
+
+    private fun gaugeFraction(source: GaugeSource, snapshot: DynamicDataSnapshot): Float = when (source) {
+        GaugeSource.BATTERY -> snapshot.batteryPercent.coerceIn(0, 100) / 100f
+        GaugeSource.DAY_PROGRESS -> snapshot.dayProgress
+        GaugeSource.YEAR_PROGRESS -> snapshot.yearProgress
+        GaugeSource.HOUR_PROGRESS -> (snapshot.minuteOfHour + snapshot.secondOfMinute / 60f) / 60f
+        GaugeSource.MINUTE_PROGRESS -> snapshot.secondOfMinute / 60f
+    }.coerceIn(0f, 1f)
 
     private fun loadBitmapSafely(uriString: String, targetWidth: Float, targetHeight: Float): Bitmap? {
         val ctx = context ?: return null
@@ -660,17 +845,21 @@ class CanvasSceneRenderer(
             val h = (element.heightFraction * height).coerceAtLeast(24f)
             RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
         }
+        is AnalogClockElement -> {
+            val r = (element.sizeFraction * width / 2f).coerceAtLeast(16f)
+            RectF(-r, -r, r, r)
+        }
         is TextElement -> {
             val resolved = if (element.dynamicTemplate) {
                 TemplateFormatter.format(element.text, snapshot)
             } else {
                 element.text
             }
-            textPaint.textSize = (element.fontSizeSp * unitScale).coerceAtLeast(6f)
-            textPaint.typeface = if (element.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            configureTextPaint(element, unitScale)
             val lines = resolved.split('\n')
             val maxW = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
             val fm = textPaint.fontMetrics
+            textPaint.letterSpacing = 0f
             val totalH = (fm.descent - fm.ascent) * 1.15f * lines.size
             RectF(
                 -(maxW / 2f).coerceAtLeast(16f * unitScale),
@@ -683,7 +872,15 @@ class CanvasSceneRenderer(
 
     private fun applyAlpha(argb: Int, alphaFactor: Float): Int {
         val baseAlpha = Color.alpha(argb)
-        val outAlpha = (baseAlpha * alphaFactor).toInt().coerceIn(0, 255)
+        val outAlpha = (baseAlpha * alphaFactor * frameAlpha).toInt().coerceIn(0, 255)
+        if (frameHue != 0f) {
+            // Rainbow motion: rotate the hue, lifting near-white colors so the cycle shows.
+            Color.colorToHSV(argb, hsv)
+            hsv[0] = (hsv[0] + frameHue) % 360f
+            hsv[1] = hsv[1].coerceAtLeast(0.6f)
+            hsv[2] = hsv[2].coerceAtLeast(0.85f)
+            return Color.HSVToColor(outAlpha, hsv)
+        }
         return Color.argb(outAlpha, Color.red(argb), Color.green(argb), Color.blue(argb))
     }
 }

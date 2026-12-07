@@ -13,8 +13,10 @@ object PresetDesigns {
     const val ID_NEXT_EVENT = "preset_next_event"
     internal const val WEATHER_UNAVAILABLE_TEXT = "天気を取得できません"
 
-    fun all(): List<CanvasDesign> = listOf(
-        minimalClockAndBattery(),
+    /** The default design stays first; the showcase templates follow it. */
+    fun all(): List<CanvasDesign> = listOf(minimalClockAndBattery()) + ShowcasePresets.all() + classics()
+
+    private fun classics(): List<CanvasDesign> = listOf(
         monoType(),
         sunsetGradient(),
         cyberNeonGauge(),

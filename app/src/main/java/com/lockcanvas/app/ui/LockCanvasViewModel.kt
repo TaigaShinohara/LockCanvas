@@ -15,6 +15,7 @@ import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.model.AnalogClockElement
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
@@ -22,6 +23,7 @@ import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.CanvasElement
 import com.lockcanvas.app.model.ConditionalRule
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.ShapeElement
@@ -679,7 +681,43 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 fillColorArgb = 0x22A855F7,
                 strokeColorArgb = 0x88C084FC,
             )
+            ShapeType.STAR, ShapeType.HEART, ShapeType.TRIANGLE, ShapeType.HEXAGON, ShapeType.DIAMOND ->
+                ShapeElement(
+                    id = newElementId(),
+                    xFraction = 0.5f,
+                    yFraction = 0.52f,
+                    shapeType = shapeType,
+                    // Roughly square on a tall screen.
+                    widthFraction = 0.30f,
+                    heightFraction = 0.14f,
+                    fillColorArgb = if (shapeType == ShapeType.HEART) 0xFFFB7185 else 0xFFFBBF24,
+                    strokeColorArgb = 0x00000000,
+                    strokeWidthDp = 0f,
+                )
         }
+        _editorState.update {
+            EditorReducer.addElement(it, el).copy(activeTab = EditorToolTab.EDIT)
+        }
+    }
+
+    fun addProgressRingElement() {
+        val el = BatteryGaugeElement(
+            id = newElementId(),
+            xFraction = 0.5f,
+            yFraction = 0.52f,
+            style = BatteryGaugeStyle.CIRCULAR,
+            widthFraction = 0.40f,
+            heightFraction = 0.20f,
+            activeColorArgb = 0xFFFBBF24,
+            source = GaugeSource.DAY_PROGRESS,
+        )
+        _editorState.update {
+            EditorReducer.addElement(it, el).copy(activeTab = EditorToolTab.EDIT)
+        }
+    }
+
+    fun addAnalogClockElement() {
+        val el = AnalogClockElement(id = newElementId(), xFraction = 0.5f, yFraction = 0.52f)
         _editorState.update {
             EditorReducer.addElement(it, el).copy(activeTab = EditorToolTab.EDIT)
         }
@@ -826,6 +864,17 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             )
             EditorReducer.pushDesignChange(state, updated)
         }
+    }
+
+    /** Design-wide changes (scene effect, touch effect, sky). Sliders pass recordHistory = false. */
+    fun updateDesign(recordHistory: Boolean = true, transform: (CanvasDesign) -> CanvasDesign) {
+        if (recordHistory) finishInspectorEdit()
+        val before = _editorState.value
+        val after = EditorReducer.updateDesign(before, recordHistory, transform)
+        if (!recordHistory && before.design != after.design && inspectorStart == null) {
+            inspectorStart = before.design
+        }
+        _editorState.value = after
     }
 
     // --- Conditional Rules & Simulator ---

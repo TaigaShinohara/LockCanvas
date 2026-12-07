@@ -68,12 +68,8 @@ object WallpaperFramePolicy {
         animationStyle: AnimationStyle,
     ): Boolean = isVisible && hasValidSurface && animationStyle != AnimationStyle.NONE
 
-    fun frameIntervalMs(animationStyle: AnimationStyle): Long? = when (animationStyle) {
-        AnimationStyle.NONE -> null
-        AnimationStyle.FLOATING_PARTICLES,
-        AnimationStyle.PULSE_GLOW,
-        -> ANIMATED_FRAME_INTERVAL_MS
-    }
+    fun frameIntervalMs(animationStyle: AnimationStyle): Long? =
+        if (animationStyle == AnimationStyle.NONE) null else ANIMATED_FRAME_INTERVAL_MS
 
     fun shouldDrawSingleFrame(
         isVisible: Boolean,
