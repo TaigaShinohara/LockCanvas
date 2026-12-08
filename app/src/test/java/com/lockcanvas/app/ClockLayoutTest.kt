@@ -13,6 +13,17 @@ import org.junit.Test
 
 class ClockLayoutTest {
     @Test
+    fun timeTextFollowsTwelveOrTwentyFourHourSetting() {
+        val afternoon = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 8, 15, 5, 0)
+        }.timeInMillis
+        val h24 = DynamicDataSnapshot.fromSystem(80, false, afternoon, Locale.US, use24Hour = true)
+        val h12 = DynamicDataSnapshot.fromSystem(80, false, afternoon, Locale.US, use24Hour = false)
+        assertEquals("15:05", h24.timeText)
+        assertEquals("3:05", h12.timeText)
+    }
+
+    @Test
     fun weekdaysFollowTheSnapshotLocaleAndSystemDate() {
         val timestamp = 1795968000000L
         val japanese = DynamicDataSnapshot.fromSystem(80, false, timestamp, Locale.JAPAN)

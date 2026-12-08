@@ -1,6 +1,7 @@
 package com.lockcanvas.app.wallpaper
 
 import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -65,6 +66,8 @@ class LockCanvasWallpaperService : WallpaperService() {
         private var surfaceWidth: Int = 0
         private var surfaceHeight: Int = 0
         private var engineVisible: Boolean = false
+        /** True only when the system says this engine is the home screen's (Android 14+). */
+        private var homeOnly: Boolean = false
         private var registeredLegacyEngine = false
         private var receiversRegistered: Boolean = false
 
@@ -174,6 +177,16 @@ class LockCanvasWallpaperService : WallpaperService() {
                     if (!syncAnimationLoop()) drawFrame(currentAnimationTimeSec())
                 }
             }
+        }
+
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            val updated = !isPreview &&
+                which and WallpaperManager.FLAG_LOCK == 0 &&
+                which and WallpaperManager.FLAG_SYSTEM != 0
+            if (updated == homeOnly) return
+            homeOnly = updated
+            if (engineVisible) drawFrame(currentAnimationTimeSec())
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
@@ -474,6 +487,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             DynamicDataSnapshot.fromSystem(
                 batteryPercent = batteryState.percent,
                 isCharging = batteryState.isCharging,
+                use24Hour = android.text.format.DateFormat.is24HourFormat(applicationContext),
             ),
             featureSettings.enabled.value,
             applicationContext,
@@ -584,7 +598,11 @@ class LockCanvasWallpaperService : WallpaperService() {
                     canvas = canvas,
                     width = surfaceWidth,
                     height = surfaceHeight,
-                    design = activeDesign,
+                    design = if (homeOnly && activeDesign.hideOnHomeScreen) {
+                        activeDesign.copy(elements = emptyList(), rules = emptyList())
+                    } else {
+                        activeDesign
+                    },
                     snapshot = currentSnapshot(),
                     animationTimeSec = animationTimeSec,
                     selectedElementId = null,

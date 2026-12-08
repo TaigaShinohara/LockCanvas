@@ -947,7 +947,11 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
         return previewEnvironment.addTo(
-            DynamicDataSnapshot.fromSystem(batteryPercent = percent, isCharging = charging),
+            DynamicDataSnapshot.fromSystem(
+                batteryPercent = percent,
+                isCharging = charging,
+                use24Hour = android.text.format.DateFormat.is24HourFormat(ctx),
+            ),
             optionalFeatures.value,
             ctx,
         )

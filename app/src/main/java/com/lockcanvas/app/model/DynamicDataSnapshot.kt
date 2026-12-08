@@ -86,11 +86,12 @@ data class DynamicDataSnapshot(
             weatherTempText: String = "",
             nextEventText: String = "",
             minutesToNextEvent: Int = -1,
+            use24Hour: Boolean = true,
         ): DynamicDataSnapshot {
             val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
             val date = Date(nowMillis)
             val isJapanese = locale.language == Locale.JAPANESE.language
-            val timeFormat = SimpleDateFormat("HH:mm", locale)
+            val timeFormat = SimpleDateFormat(if (use24Hour) "HH:mm" else "h:mm", locale)
             val dateFormat = SimpleDateFormat(
                 if (isJapanese) "M月d日 (E)" else "EEE, MMM d",
                 locale,

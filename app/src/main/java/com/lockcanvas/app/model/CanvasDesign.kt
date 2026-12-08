@@ -255,4 +255,6 @@ data class CanvasDesign(
     val touchEffect: TouchEffect = TouchEffect.NONE,
     /** One line shown under the name in the gallery, telling what is special about it. */
     val description: String = "",
+    /** When set, the home screen shows only the background; the lock screen keeps everything. */
+    val hideOnHomeScreen: Boolean = false,
 )
