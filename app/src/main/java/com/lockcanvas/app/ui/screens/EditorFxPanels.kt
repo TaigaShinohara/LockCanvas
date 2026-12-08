@@ -402,6 +402,8 @@ internal fun SceneFxSection(
         )
     }
 
+    HomeScreenRow(design, onUpdateDesign)
+
     if (design.animationStyle != AnimationStyle.NONE || design.touchEffect != TouchEffect.NONE) {
         AdvancedSection {
             if (design.animationStyle != AnimationStyle.NONE) {
@@ -430,6 +432,31 @@ internal fun SceneFxSection(
                 onSelect = { argb -> onUpdateDesign(true) { it.copy(effectColorArgb = argb) } },
             )
         }
+    }
+}
+
+@Composable
+internal fun HomeScreenRow(
+    design: CanvasDesign,
+    onUpdateDesign: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("ホーム画面では背景だけにする", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = "「ホームとロック画面」に設定したとき、ホーム側のアイコンと重ならないよう時計などを隠します（Android 14以降）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = design.hideOnHomeScreen,
+            onCheckedChange = { on -> onUpdateDesign(true) { it.copy(hideOnHomeScreen = on) } },
+        )
     }
 }
 

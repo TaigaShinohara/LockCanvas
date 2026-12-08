@@ -240,6 +240,7 @@ private fun OptionalFeatureSection(
     fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    var showDeniedGuide by rememberSaveable { mutableStateOf(false) }
     var pendingFeature by rememberSaveable { mutableStateOf<String?>(null) }
     var calendarGranted by remember { mutableStateOf(hasPermission(Manifest.permission.READ_CALENDAR)) }
     var locationGranted by remember { mutableStateOf(hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) }
@@ -251,8 +252,31 @@ private fun OptionalFeatureSection(
         val feature = pendingFeature?.let(OptionalFeature::valueOf)
         pendingFeature = null
         if (feature != null && granted) setEnabled(feature, true)
+        if (feature != null && !granted) showDeniedGuide = true
         calendarGranted = hasPermission(Manifest.permission.READ_CALENDAR)
         locationGranted = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+
+    if (showDeniedGuide) {
+        AlertDialog(
+            onDismissRequest = { showDeniedGuide = false },
+            title = { Text("権限が許可されていません") },
+            text = {
+                Text("この機能には権限が必要です。許可しなくてもアプリのほかの機能は使えます。あとから使いたいときは、アプリの設定で「権限」から許可してください。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeniedGuide = false
+                    context.startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", context.packageName, null),
+                        ),
+                    )
+                }) { Text("アプリの設定を開く") }
+            },
+            dismissButton = { TextButton(onClick = { showDeniedGuide = false }) { Text("閉じる") } },
+        )
     }
 
     fun change(feature: OptionalFeature, on: Boolean, permission: String) {
