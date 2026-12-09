@@ -72,6 +72,7 @@ fun SettingsInfoScreen(
     onResetToPresets: () -> Unit,
     optionalFeatures: Set<OptionalFeature>,
     onSetOptionalFeature: (OptionalFeature, Boolean) -> Unit,
+    onOpenTodo: () -> Unit = {},
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -169,6 +170,11 @@ fun SettingsInfoScreen(
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
             OptionalFeatureSection(optionalFeatures, onSetOptionalFeature)
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            QuickActionSection(optionalFeatures, onSetOptionalFeature, onOpenTodo)
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -332,7 +338,7 @@ private fun OptionalFeatureSection(
 }
 
 @Composable
-private fun FeatureSwitch(
+internal fun FeatureSwitch(
     label: String,
     checked: Boolean,
     description: String? = null,
@@ -352,7 +358,7 @@ private fun FeatureSwitch(
 }
 
 @Composable
-private fun SpecListItem(
+internal fun SpecListItem(
     icon: ImageVector,
     headline: String,
     supporting: String,

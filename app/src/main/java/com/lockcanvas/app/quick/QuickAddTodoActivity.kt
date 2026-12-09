@@ -1,0 +1,77 @@
+package com.lockcanvas.app.quick
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import com.lockcanvas.app.R
+import com.lockcanvas.app.ui.theme.LockCanvasTheme
+import kotlinx.coroutines.launch
+
+/** Small dialog opened from the "add ToDo" quick-settings tile. */
+class QuickAddTodoActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            LockCanvasTheme {
+                QuickAddTodoDialog(onFinished = { finish() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickAddTodoDialog(onFinished: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var title by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+
+    fun submit() {
+        if (TodoOps.normalizeTitle(title).isEmpty()) {
+            onFinished()
+            return
+        }
+        scope.launch {
+            TodoRepository.getInstance(context).add(title)
+            onFinished()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onFinished,
+        title = { Text(stringResource(R.string.todo_add_title)) },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(TodoOps.MAX_TITLE_LENGTH) },
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.todo_add_hint)) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.focusRequester(focus),
+            )
+        },
+        confirmButton = { TextButton(onClick = { submit() }) { Text(stringResource(R.string.todo_add_button)) } },
+        dismissButton = { TextButton(onClick = onFinished) { Text(stringResource(R.string.todo_cancel)) } },
+    )
+}

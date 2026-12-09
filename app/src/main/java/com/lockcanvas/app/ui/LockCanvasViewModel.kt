@@ -15,6 +15,7 @@ import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.quick.QuickNotifications
 import com.lockcanvas.app.model.AnalogClockElement
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.BatteryGaugeElement
@@ -191,6 +192,9 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     fun setOptionalFeature(feature: OptionalFeature, enabled: Boolean) {
         val context = getApplication<Application>()
         settings.setEnabled(feature, enabled)
+        if (feature == OptionalFeature.QUICK_NOTIFICATION || feature == OptionalFeature.QUICK_TODO_ON_LOCKSCREEN) {
+            QuickNotifications.sync(context)
+        }
         viewModelScope.launch { EnvironmentDataProvider.clearLocationIfDisabled(context) }
         if (!enabled) {
             if (feature == OptionalFeature.CALENDAR_TITLES || feature == OptionalFeature.WALLPAPER_CALENDAR) {
@@ -270,6 +274,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openSettingsInfo() {
         _route.value = ScreenRoute.SettingsInfo
+    }
+
+    fun openTodo() {
+        _route.value = ScreenRoute.Todo
     }
 
     fun openOnboardingReplay() {
