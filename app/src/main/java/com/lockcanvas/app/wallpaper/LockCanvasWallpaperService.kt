@@ -611,6 +611,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     parallaxY = parallaxY,
                     showChargingAnimation = chargingAnimation,
                     interaction = currentInteraction(),
+                    showMissingImagePlaceholder = false,
                 )
             } finally {
                 runCatching {

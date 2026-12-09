@@ -100,8 +100,11 @@ class CanvasSceneRenderer(
         parallaxY: Float = 0f,
         showChargingAnimation: Boolean = false,
         interaction: SceneInteraction = SceneInteraction.NONE,
+        /** The editor shows a labelled box for a lost photo; the lock screen draws nothing instead. */
+        showMissingImagePlaceholder: Boolean = true,
     ) {
         if (width <= 0 || height <= 0) return
+        this.showMissingImagePlaceholder = showMissingImagePlaceholder
 
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
         val effective = RuleEvaluator.evaluate(design, snapshot).design
@@ -331,8 +334,13 @@ class CanvasSceneRenderer(
         return null
     }
 
+    private var showMissingImagePlaceholder = true
+    /** Photos that could not be opened. Retrying every frame would only throw again. */
+    private val unreadableImages = HashSet<String>()
+
     fun clearImageCache() {
         bitmapCache.evictAll()
+        unreadableImages.clear()
     }
 
     private fun drawBackground(
@@ -647,7 +655,7 @@ class CanvasSceneRenderer(
             canvas.drawBitmap(bitmap, null, dest, fillPaint)
             fillPaint.alpha = 255
             canvas.restore()
-        } else {
+        } else if (showMissingImagePlaceholder) {
             fillPaint.color = applyAlpha(Color.argb(60, 148, 163, 184), alphaFactor)
             strokePaint.color = applyAlpha(Color.argb(140, 203, 213, 225), alphaFactor)
             strokePaint.strokeWidth = 1.5f * unitScale
@@ -751,7 +759,7 @@ class CanvasSceneRenderer(
 
     private fun loadBitmapSafely(uriString: String, targetWidth: Float, targetHeight: Float): Bitmap? {
         val ctx = context ?: return null
-        if (uriString.isBlank()) return null
+        if (uriString.isBlank() || uriString in unreadableImages) return null
         return runCatching {
             val uri = Uri.parse(uriString)
             val resolver = ctx.contentResolver
@@ -770,8 +778,9 @@ class CanvasSceneRenderer(
             if (bmp != null) {
                 bitmapCache.put(cacheKey, bmp)
             }
+            if (bmp == null) unreadableImages += uriString
             bmp
-        }.getOrNull()
+        }.onFailure { unreadableImages += uriString }.getOrNull()
     }
 
 
