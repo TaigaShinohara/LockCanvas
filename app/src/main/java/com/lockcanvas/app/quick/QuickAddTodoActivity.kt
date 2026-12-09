@@ -44,7 +44,6 @@ private fun QuickAddTodoDialog(onFinished: () -> Unit) {
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 
     fun submit() {
         if (TodoOps.normalizeTitle(title).isEmpty()) {
@@ -61,6 +60,10 @@ private fun QuickAddTodoDialog(onFinished: () -> Unit) {
         onDismissRequest = onFinished,
         title = { Text(stringResource(R.string.todo_add_title)) },
         text = {
+            // The text field lives in the dialog window, so request focus from inside this
+            // content. Doing it in the Activity's composition runs before the focusRequester
+            // modifier is attached and throws IllegalStateException.
+            LaunchedEffect(Unit) { focus.requestFocus() }
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it.take(TodoOps.MAX_TITLE_LENGTH) },
