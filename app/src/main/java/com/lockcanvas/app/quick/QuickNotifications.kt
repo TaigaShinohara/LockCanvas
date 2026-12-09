@@ -33,7 +33,10 @@ import kotlinx.coroutines.launch
  */
 object QuickNotifications {
     const val CHANNEL_QUICK = "quick_actions"
-    const val CHANNEL_TODO = "quick_todo"
+    // v2: a channel's importance cannot be raised by the app after creation. v1 was IMPORTANCE_LOW,
+    // which Android auto-bundles into the collapsed "Silent" section (and hides on many lock screens).
+    const val CHANNEL_TODO = "quick_todo_v2"
+    private const val CHANNEL_TODO_V1 = "quick_todo"
     const val ID_MAIN = 4101
     const val ID_TODO = 4102
 
@@ -73,6 +76,7 @@ object QuickNotifications {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = notificationManager(context) ?: return
+        nm.deleteNotificationChannel(CHANNEL_TODO_V1)
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_QUICK,
@@ -88,9 +92,12 @@ object QuickNotifications {
             NotificationChannel(
                 CHANNEL_TODO,
                 context.getString(R.string.todo_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = context.getString(R.string.todo_channel_desc)
+                // Listed with normal notifications, but never makes a sound or vibrates.
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
             },
         )
