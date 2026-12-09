@@ -77,6 +77,18 @@ fun LockCanvasApp(
     val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.wallpaperPickerFinished(it.resultCode == Activity.RESULT_OK)
     }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val id = pendingExport
+        pendingExport = null
+        if (uri != null && id != null) viewModel.exportDesign(id, uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) viewModel.importDesign(uri) }
+
     val launchWallpaperPicker: () -> Unit = {
         if (!WallpaperLauncher.launchLiveWallpaperPicker(context) { wallpaperPicker.launch(it) }) {
             viewModel.wallpaperPickerUnavailable()
@@ -140,6 +152,13 @@ fun LockCanvasApp(
             onSetActiveDesign = { id -> viewModel.applyDesign(id) },
             onDuplicateDesign = { id -> viewModel.duplicateSavedDesign(id) },
             onDeleteDesign = { id -> viewModel.deleteSavedDesign(id) },
+            onExportDesign = { design ->
+                pendingExport = design.id
+                val safeName = design.name.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(40)
+                    .ifBlank { "design" }
+                exportLauncher.launch("$safeName.lockcanvas.json")
+            },
+            onImportDesign = { importLauncher.launch(arrayOf("*/*")) },
             onOpenSettingsInfo = { viewModel.openSettingsInfo() },
         )
 

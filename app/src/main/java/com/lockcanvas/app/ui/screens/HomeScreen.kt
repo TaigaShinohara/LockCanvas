@@ -30,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.rounded.Add
@@ -93,6 +95,8 @@ fun HomeScreen(
     onSetActiveDesign: (String) -> Unit,
     onDuplicateDesign: (String) -> Unit,
     onDeleteDesign: (String) -> Unit,
+    onExportDesign: (CanvasDesign) -> Unit,
+    onImportDesign: () -> Unit,
     onOpenSettingsInfo: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -140,6 +144,12 @@ fun HomeScreen(
                                 contentDescription = "壁紙設定を開く",
                             )
                         }
+                    }
+                    IconButton(onClick = onImportDesign) {
+                        Icon(
+                            imageVector = Icons.Outlined.FileDownload,
+                            contentDescription = "デザインを読み込む",
+                        )
                     }
                     IconButton(onClick = onCreateNewClick) {
                         Icon(
@@ -202,6 +212,7 @@ fun HomeScreen(
                     onClick = { onOpenEditor(design) },
                     onSetActive = { onSetActiveDesign(design.id) },
                     onDuplicate = { onDuplicateDesign(design.id) },
+                    onExport = { onExportDesign(design) },
                     onDelete = { pendingDeleteDesign = design },
                 )
             }
@@ -296,6 +307,7 @@ private fun DesignThumbnailCard(
     onClick: () -> Unit,
     onSetActive: () -> Unit,
     onDuplicate: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -451,6 +463,16 @@ private fun DesignThumbnailCard(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("書き出し") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.FileUpload, contentDescription = null)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onExport()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("複製") },
                             leadingIcon = {

@@ -397,6 +397,68 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun exportDesign(designId: String, target: Uri) {
+        val design = designs.value.firstOrNull { it.id == designId } ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = com.lockcanvas.app.data.DesignBundle.encode(design, CanvasImageStore::readBytes)
+                    getApplication<Application>().contentResolver.openOutputStream(target, "wt")?.use {
+                        it.write(text.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
+            }
+            _snackbarMessages.tryEmit(
+                SnackbarEvent(if (ok) "「${design.name}」を書き出しました" else "書き出しに失敗しました"),
+            )
+        }
+    }
+
+    fun importDesign(source: Uri) {
+        viewModelScope.launch {
+            fileOperations.withLock {
+                val app = getApplication<Application>()
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        app.contentResolver.openInputStream(source)?.use { stream ->
+                            val limit = com.lockcanvas.app.data.DesignBundle.MAX_FILE_CHARS
+                            // readNBytes needs Android 13; read in chunks and stop at the cap instead.
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0
+                            while (true) {
+                                val n = stream.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                if (total > limit) return@use null
+                                out.write(buffer, 0, n)
+                            }
+                            String(out.toByteArray(), Charsets.UTF_8)
+                        }
+                    }.getOrNull()?.let { com.lockcanvas.app.data.DesignBundle.decode(it) }
+                }
+                when (decoded) {
+                    is com.lockcanvas.app.data.DesignBundle.Decoded.Ok -> {
+                        val design = withContext(Dispatchers.IO) {
+                            com.lockcanvas.app.data.DesignBundle.toLocalDesign(
+                                decoded,
+                                saveImage = { CanvasImageStore.importBytes(app, it) },
+                            )
+                        }
+                        repository.saveDesign(design)
+                        _snackbarMessages.tryEmit(SnackbarEvent("「${design.name}」を読み込みました"))
+                    }
+                    com.lockcanvas.app.data.DesignBundle.Decoded.TooNew -> _snackbarMessages.tryEmit(
+                        SnackbarEvent("新しいバージョンのアプリで作られたファイルです。アプリを更新してください"),
+                    )
+                    else -> _snackbarMessages.tryEmit(
+                        SnackbarEvent("読み込めませんでした。LockCanvasで書き出したファイルを選んでください"),
+                    )
+                }
+            }
+        }
+    }
+
     fun deleteSavedDesign(designId: String) {
         viewModelScope.launch {
             repository.deleteDesign(designId)
