@@ -24,7 +24,7 @@
 - 支払いアプリは設定画面のアプリ一覧から選ぶ（パッケージ名のハードコードなし）。未設定ならボタンは出さない。
   一覧取得のため `<queries>` に MAIN/LAUNCHER を追加（`QUERY_ALL_PACKAGES` は使わない）。
 - ToDo は DataStore（`lock_canvas_todos`）。書き込みのたびに通知も更新する。
-  秘密情報（パスワード等）は ToDo に入れない前提で、その旨は設定画面の説明に含めていない点に注意（必要なら追記）。
+  ToDo は通知に出るため、パスワード等の秘密情報は入れない運用とする（アプリは秘密情報を扱わない）。
 - 起動後・アプリ更新後は `QuickActionReceiver` が通知を復元する（`RECEIVE_BOOT_COMPLETED`）。
 
 ## Google Play に出す場合の注意
