@@ -192,6 +192,9 @@ class CanvasSceneRenderer(
                 if (effective.tintBackgroundImage) {
                     drawBackground(canvas, width, height, effective, snapshot, animationTimeSec, alpha = 175)
                 }
+                if (effective.backgroundDim > 0f) {
+                    canvas.drawColor(Color.argb((255 * effective.backgroundDim.coerceIn(0f, 0.7f)).toInt(), 0, 0, 0))
+                }
                 effects.drawEffect(
                     canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
                 )

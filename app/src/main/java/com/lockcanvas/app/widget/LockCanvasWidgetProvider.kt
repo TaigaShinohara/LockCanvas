@@ -144,11 +144,12 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             val pct = batteryPercent(context)
             views.setTextViewText(
                 R.id.widget_battery,
-                if (pct >= 0) "電池 $pct%" else "電池 --%",
+                if (pct >= 0) context.getString(R.string.widget_battery, pct)
+                else context.getString(R.string.widget_battery_unknown),
             )
             views.setTextViewText(
                 R.id.widget_torch_button,
-                if (torchEnabled) "ライト ON" else "ライト OFF",
+                context.getString(if (torchEnabled) R.string.widget_torch_on else R.string.widget_torch_off),
             )
             val features = FeatureSettings.getInstance(context).enabled.value
             val event = nextEvent?.takeIf {
