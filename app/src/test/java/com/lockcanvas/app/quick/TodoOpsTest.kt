@@ -15,7 +15,7 @@ class TodoOpsTest {
     fun add_trimsAndCollapsesWhitespace() {
         val result = TodoOps.add(emptyList(), "  牛乳   を\t買う  ", "a", 10L)
         assertEquals(1, result.size)
-        assertEquals("牛乳 を買う", result[0].title)
+        assertEquals("牛乳 を 買う", result[0].title)
         assertFalse(result[0].done)
         assertEquals(10L, result[0].createdAt)
     }
