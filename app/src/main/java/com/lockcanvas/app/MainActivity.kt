@@ -33,6 +33,7 @@ import com.lockcanvas.app.ui.onboarding.OnboardingScreen
 import com.lockcanvas.app.ui.screens.EditorScreen
 import com.lockcanvas.app.ui.screens.HomeScreen
 import com.lockcanvas.app.ui.screens.SettingsInfoScreen
+import com.lockcanvas.app.ui.screens.TodoScreen
 import com.lockcanvas.app.ui.theme.LockCanvasTheme
 import com.lockcanvas.app.wallpaper.WallpaperLauncher
 
@@ -225,7 +226,10 @@ fun LockCanvasApp(
             onResetToPresets = { viewModel.resetToPresets() },
             optionalFeatures = optionalFeatures,
             onSetOptionalFeature = viewModel::setOptionalFeature,
+            onOpenTodo = viewModel::openTodo,
         )
+
+        ScreenRoute.Todo -> TodoScreen(onBack = { viewModel.openSettingsInfo() })
     }
 
     if (showWallpaperGuideDialog) {

@@ -18,6 +18,7 @@ sealed interface ScreenRoute {
     data object Home : ScreenRoute
     data object Editor : ScreenRoute
     data object SettingsInfo : ScreenRoute
+    data object Todo : ScreenRoute
 }
 
 enum class EditorToolTab(val label: String) {

@@ -12,6 +12,8 @@ enum class OptionalFeature(val key: String) {
     CALENDAR_TITLES("calendar_titles"),
     TILT("tilt"),
     CHARGING_ANIMATION("charging_animation"),
+    QUICK_NOTIFICATION("quick_notification"),
+    QUICK_TODO_ON_LOCKSCREEN("quick_todo_on_lockscreen"),
 }
 
 class FeatureSettings private constructor(context: Context) {
