@@ -66,6 +66,19 @@ internal object CanvasImageStore {
         }
     }
 
+    /** A photo kept in app storage that is no longer there, e.g. after restoring a backup. */
+    fun isMissing(uriString: String): Boolean {
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "file") return false
+        val path = uri.path ?: return true
+        return !File(path).exists()
+    }
+
+    fun missingImageCount(design: com.lockcanvas.app.model.CanvasDesign): Int =
+        design.elements.count {
+            it is com.lockcanvas.app.model.ImageElement && it.uriString.isNotBlank() && isMissing(it.uriString)
+        }
+
     fun removeUnreferenced(context: Context, references: Set<String>) {
         val directory = File(context.filesDir, "canvas_images")
         directory.listFiles()?.filter { file ->

@@ -322,6 +322,11 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             hasUnsavedChanges = false,
         )
         _route.value = ScreenRoute.Editor
+        if (com.lockcanvas.app.data.CanvasImageStore.missingImageCount(design) > 0) {
+            _snackbarMessages.tryEmit(
+                SnackbarEvent("見つからない写真があります。バックアップの復元などで失われた可能性があります。写真を選び直してください"),
+            )
+        }
     }
 
     fun createNewDesignAndEdit() {
