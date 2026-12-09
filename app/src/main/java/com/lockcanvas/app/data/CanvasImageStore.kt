@@ -66,6 +66,36 @@ internal object CanvasImageStore {
         }
     }
 
+    /** Stores image bytes from a design file. Anything that is not a readable image is refused. */
+    fun importBytes(context: Context, bytes: ByteArray): String? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || maxOf(bounds.outWidth, bounds.outHeight) > 8000) {
+            return null
+        }
+        val directory = File(context.filesDir, "canvas_images")
+        val target = File(directory, "img_${UUID.randomUUID()}.webp")
+        return try {
+            directory.mkdirs()
+            target.writeBytes(bytes)
+            Uri.fromFile(target).toString()
+        } catch (_: IOException) {
+            target.delete()
+            null
+        }
+    }
+
+    fun readBytes(uriString: String): ByteArray? {
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "file") return null
+        val file = File(uri.path ?: return null)
+        return try {
+            if (file.isFile && file.length() in 1..DesignBundle.MAX_IMAGE_BYTES) file.readBytes() else null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     /** A photo kept in app storage that is no longer there, e.g. after restoring a backup. */
     fun isMissing(uriString: String): Boolean {
         val uri = Uri.parse(uriString)
