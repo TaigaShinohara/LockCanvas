@@ -6,6 +6,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Foreground service that keeps the quick-actions notification alive (Android 14+ requires the
@@ -14,6 +23,8 @@ import androidx.core.app.ServiceCompat
  */
 class QuickNotificationService : Service() {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var weatherJob: Job? = null
     private val torchListener: () -> Unit = { QuickNotifications.notifyMain(this) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -43,11 +54,34 @@ class QuickNotificationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        startWeatherRefresh()
         return START_STICKY
+    }
+
+    /** Refreshes the cached weather (it has its own 30 min throttle) and re-posts the notification. */
+    private fun startWeatherRefresh() {
+        if (weatherJob?.isActive == true) return
+        weatherJob = scope.launch {
+            while (isActive) {
+                if (EnvironmentDataProvider.weatherEnabled(
+                        com.lockcanvas.app.data.FeatureSettings.getInstance(this@QuickNotificationService).enabled.value,
+                    )
+                ) {
+                    EnvironmentDataProvider.refreshWeather(this@QuickNotificationService)
+                }
+                QuickNotifications.notifyMain(this@QuickNotificationService)
+                delay(WEATHER_POLL_MS)
+            }
+        }
     }
 
     override fun onDestroy() {
         TorchController.removeListener(torchListener)
+        scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val WEATHER_POLL_MS = 30L * 60_000
     }
 }

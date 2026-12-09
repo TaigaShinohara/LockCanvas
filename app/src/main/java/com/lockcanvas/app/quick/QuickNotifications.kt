@@ -17,6 +17,8 @@ import com.lockcanvas.app.MainActivity
 import com.lockcanvas.app.R
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,10 +99,11 @@ object QuickNotifications {
     fun buildMain(context: Context): Notification {
         ensureChannels(context)
         val torchOn = TorchController.isOn
+        val weatherText = weatherLine(context)
         val builder = NotificationCompat.Builder(context, CHANNEL_QUICK)
             .setSmallIcon(R.drawable.ic_stat_quick)
             .setContentTitle(context.getString(R.string.quick_title))
-            .setContentText(context.getString(R.string.quick_text))
+            .setContentText(weatherText ?: context.getString(R.string.quick_text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -108,6 +111,13 @@ object QuickNotifications {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openAppPending(context))
+        if (weatherText != null) {
+            // Expanding the notification shows the weather next to the quick-action hint.
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("$weatherText\n${context.getString(R.string.quick_text)}"),
+            )
+        }
 
         if (TorchController.hasFlash(context)) {
             builder.addAction(
@@ -147,6 +157,21 @@ object QuickNotifications {
             )
         }
         return builder.build()
+    }
+
+    /** Cached weather as "Clear 18℃", or null when weather is off, has no permission, or is stale. */
+    internal fun weatherLine(context: Context): String? {
+        val features = FeatureSettings.getInstance(context).enabled.value
+        if (!EnvironmentDataProvider.weatherEnabled(features)) return null
+        val weather = EnvironmentDataProvider.readCachedWeather(context) ?: return null
+        val label = when (weather.kind) {
+            DynamicDataSnapshot.WEATHER_CLEAR -> R.string.weather_clear
+            DynamicDataSnapshot.WEATHER_CLOUDY -> R.string.weather_cloudy
+            DynamicDataSnapshot.WEATHER_RAIN -> R.string.weather_rain
+            DynamicDataSnapshot.WEATHER_SNOW -> R.string.weather_snow
+            else -> return null
+        }
+        return "${context.getString(label)} ${weather.tempText}".trim()
     }
 
     fun buildTodo(context: Context, model: TodoNotificationModel): Notification {
