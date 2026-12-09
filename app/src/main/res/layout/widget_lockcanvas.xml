@@ -65,7 +65,7 @@
             android:paddingTop="8dp"
             android:paddingRight="16dp"
             android:paddingBottom="8dp"
-            android:text="ライト OFF"
+            android:text="@string/widget_torch_off"
             android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -80,7 +80,7 @@
             android:paddingTop="8dp"
             android:paddingRight="16dp"
             android:paddingBottom="8dp"
-            android:text="アプリをひらく"
+            android:text="@string/widget_open_app"
             android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -101,7 +101,7 @@
             android:paddingTop="8dp"
             android:paddingRight="16dp"
             android:paddingBottom="8dp"
-            android:text="カメラ"
+            android:text="@string/widget_camera"
             android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -116,7 +116,7 @@
             android:paddingTop="8dp"
             android:paddingRight="16dp"
             android:paddingBottom="8dp"
-            android:text="5分タイマー"
+            android:text="@string/widget_timer"
             android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />

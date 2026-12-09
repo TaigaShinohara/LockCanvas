@@ -77,6 +77,17 @@ data class DynamicDataSnapshot(
             weekdayText = weekdayText,
         )
 
+        // The wallpaper builds a snapshot for every frame; creating three formatters each
+        // time is wasted work. SimpleDateFormat is not thread safe, so one set per thread.
+        private val formatters = object : ThreadLocal<HashMap<String, SimpleDateFormat>>() {
+            override fun initialValue() = HashMap<String, SimpleDateFormat>()
+        }
+
+        private fun formatter(pattern: String, locale: Locale): SimpleDateFormat =
+            formatters.get()!!.getOrPut("$pattern|$locale") { SimpleDateFormat(pattern, locale) }.also {
+                it.timeZone = java.util.TimeZone.getDefault()
+            }
+
         fun fromSystem(
             batteryPercent: Int,
             isCharging: Boolean,
@@ -91,11 +102,8 @@ data class DynamicDataSnapshot(
             val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
             val date = Date(nowMillis)
             val isJapanese = locale.language == Locale.JAPANESE.language
-            val timeFormat = SimpleDateFormat(if (use24Hour) "HH:mm" else "h:mm", locale)
-            val dateFormat = SimpleDateFormat(
-                if (isJapanese) "M月d日 (E)" else "EEE, MMM d",
-                locale,
-            )
+            val timeFormat = formatter(if (use24Hour) "HH:mm" else "h:mm", locale)
+            val dateFormat = formatter(if (isJapanese) "M月d日 (E)" else "EEE, MMM d", locale)
             val clampedBattery = batteryPercent.coerceIn(0, 100)
             val label = if (isJapanese) {
                 when {
@@ -125,7 +133,7 @@ data class DynamicDataSnapshot(
                 weatherTempText = weatherTempText,
                 nextEventText = nextEventText,
                 minutesToNextEvent = minutesToNextEvent,
-                weekdayText = SimpleDateFormat("EEEE", locale).format(date),
+                weekdayText = formatter("EEEE", locale).format(date),
                 minuteOfHour = calendar.get(Calendar.MINUTE),
                 secondOfMinute = calendar.get(Calendar.SECOND) +
                     calendar.get(Calendar.MILLISECOND) / 1000f,

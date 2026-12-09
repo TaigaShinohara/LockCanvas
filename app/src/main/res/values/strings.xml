@@ -14,4 +14,11 @@
     <string name="weather_cloudy">Cloudy</string>
     <string name="weather_rain">Rain</string>
     <string name="weather_snow">Snow</string>
+    <string name="widget_torch_off">Light OFF</string>
+    <string name="widget_torch_on">Light ON</string>
+    <string name="widget_open_app">Open app</string>
+    <string name="widget_camera">Camera</string>
+    <string name="widget_timer">5 min timer</string>
+    <string name="widget_battery">Battery %1$d%%</string>
+    <string name="widget_battery_unknown">Battery --%</string>
 </resources>

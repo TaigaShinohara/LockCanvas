@@ -14,4 +14,11 @@
     <string name="weather_cloudy">くもり</string>
     <string name="weather_rain">雨</string>
     <string name="weather_snow">雪</string>
+    <string name="widget_torch_off">ライト OFF</string>
+    <string name="widget_torch_on">ライト ON</string>
+    <string name="widget_open_app">アプリをひらく</string>
+    <string name="widget_camera">カメラ</string>
+    <string name="widget_timer">5分タイマー</string>
+    <string name="widget_battery">電池 %1$d%%</string>
+    <string name="widget_battery_unknown">電池 --%</string>
 </resources>

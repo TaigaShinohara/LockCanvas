@@ -58,6 +58,7 @@ import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.CanvasElement
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.EntranceType
+import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.MotionType
 import com.lockcanvas.app.model.TapReaction
 import com.lockcanvas.app.model.TextElement
@@ -402,6 +403,21 @@ internal fun SceneFxSection(
         )
     }
 
+    if (design.elements.any { it is ImageElement && it.widthFraction >= 1f && it.heightFraction >= 1f }) {
+        FxSlider(
+            label = "背景写真の暗さ",
+            valueText = "${(design.backgroundDim * 100).toInt()}%",
+            value = design.backgroundDim,
+            valueRange = 0f..0.7f,
+            onValueChangeFinished = onFinishEdit,
+            onValueChange = { v -> onUpdateDesign(false) { it.copy(backgroundDim = v) } },
+        )
+        Text(
+            text = "文字が読みにくいときは、写真を少し暗くします",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     HomeScreenRow(design, onUpdateDesign)
 
     if (design.animationStyle != AnimationStyle.NONE || design.touchEffect != TouchEffect.NONE) {

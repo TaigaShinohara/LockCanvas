@@ -257,4 +257,6 @@ data class CanvasDesign(
     val description: String = "",
     /** When set, the home screen shows only the background; the lock screen keeps everything. */
     val hideOnHomeScreen: Boolean = false,
+    /** Black veil over a full-screen background photo, 0..0.7, so text stays readable. */
+    val backgroundDim: Float = 0f,
 )
