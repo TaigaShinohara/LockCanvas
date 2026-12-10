@@ -33,6 +33,17 @@ class RuleEvaluatorTest {
     }
 
     @Test
+    fun templateFormatterKeepsUnknownAndBrokenBraces() {
+        val snapshot = DynamicDataSnapshot.sample(timeText = "09:41", hourOfDay = 7, minuteOfHour = 5)
+        val f = { t: String -> TemplateFormatter.format(t, snapshot) }
+        assertEquals("plain", f("plain"))
+        assertEquals("{unknown} 09:41", f("{unknown} {time}"))
+        assertEquals("{09:41}", f("{{time}}"))
+        assertEquals("07:05 {open", f("{hour}:{minute} {open"))
+        assertEquals("} 09:41 {}", f("} {time} {}"))
+    }
+
+    @Test
     fun batteryBelowRuleTriggersOnlyStrictlyBelowThreshold() {
         val design = CanvasDesign(
             id = "d1",

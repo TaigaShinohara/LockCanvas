@@ -84,6 +84,8 @@ class LockCanvasWallpaperService : WallpaperService() {
         private val elementTapNanos = HashMap<String, Long>()
         private var lastTrailNanos: Long = 0L
 
+        /** Read from system settings only on wake and time-setting changes, not every frame. */
+        private var use24Hour: Boolean = true
         private val featureSettings by lazy { FeatureSettings.getInstance(applicationContext) }
         private var environmentData = EnvironmentDataProvider.DisplayData()
         private var calendarJob: Job? = null
@@ -146,8 +148,11 @@ class LockCanvasWallpaperService : WallpaperService() {
                         syncTilt()
                         restartEnvironmentUpdates()
                     }
+                    Intent.ACTION_TIME_CHANGED -> {
+                        // Also sent when the user switches between 12- and 24-hour time.
+                        refreshTimeFormat()
+                    }
                     Intent.ACTION_TIME_TICK,
-                    Intent.ACTION_TIME_CHANGED,
                     Intent.ACTION_TIMEZONE_CHANGED,
                     -> {
                         // Snapshot time/date is computed from current system clock during render.
@@ -168,6 +173,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 registeredLegacyEngine = true
             }
             setTouchEventsEnabled(true)
+            refreshTimeFormat()
             refreshStickyBatteryState()
             observeActiveDesign()
             engineScope.launch {
@@ -232,6 +238,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 markWake()
                 registerReceiversIfNeeded()
                 syncTilt()
+                refreshTimeFormat()
                 refreshStickyBatteryState()
                 restartEnvironmentUpdates()
                 maybeNotifyColorsChanged()
@@ -443,11 +450,23 @@ class LockCanvasWallpaperService : WallpaperService() {
         }
 
         /** Rules can switch the scene effect, so the interval follows the effective design. */
-        private fun designFrameIntervalMs(): Long? = SceneAnimation.frameIntervalMs(resolveEffectiveDesign())
+        private fun designFrameIntervalMs(snapshot: DynamicDataSnapshot = currentSnapshot()): Long? =
+            SceneAnimation.frameIntervalMs(resolveEffectiveDesign(snapshot))
 
-        private fun shouldAnimateNow(): Boolean =
-            engineVisible && isInteractive && isSurfaceValid &&
-                (chargingAnimation || transientActive || designFrameIntervalMs() != null)
+        private val canAnimate: Boolean
+            get() = engineVisible && isInteractive && isSurfaceValid
+
+        /**
+         * Delay until the next frame, or null when the scene should rest. Charging and
+         * transient animation are checked first so the rules are only evaluated when needed.
+         */
+        private fun nextFrameIntervalMs(snapshot: DynamicDataSnapshot? = null): Long? = when {
+            !canAnimate -> null
+            chargingAnimation || transientActive -> SceneAnimation.FRAME_INTERVAL_MS
+            else -> designFrameIntervalMs(snapshot ?: currentSnapshot())
+        }
+
+        private fun shouldAnimateNow(): Boolean = nextFrameIntervalMs() != null
 
         private fun syncAnimationLoop(): Boolean {
             if (!shouldAnimateNow()) {
@@ -458,13 +477,12 @@ class LockCanvasWallpaperService : WallpaperService() {
 
             animationStartNanos = System.nanoTime()
             animationJob = engineScope.launch {
-                while (isActive && shouldAnimateNow()) {
-                    drawFrame(currentAnimationTimeSec())
-                    val intervalMs = if (chargingAnimation || transientActive) {
-                        SceneAnimation.FRAME_INTERVAL_MS
-                    } else {
-                        designFrameIntervalMs() ?: break
-                    }
+                // One snapshot per frame serves both the drawing and the next interval;
+                // building it (clock formatting, rule evaluation) used to happen three times.
+                while (isActive) {
+                    val snapshot = currentSnapshot()
+                    val intervalMs = nextFrameIntervalMs(snapshot) ?: break
+                    drawFrame(currentAnimationTimeSec(), snapshot)
                     delay(intervalMs)
                 }
                 // Leave the scene at rest, not on the last frame of a fading effect.
@@ -487,7 +505,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             DynamicDataSnapshot.fromSystem(
                 batteryPercent = batteryState.percent,
                 isCharging = batteryState.isCharging,
-                use24Hour = android.text.format.DateFormat.is24HourFormat(applicationContext),
+                use24Hour = use24Hour,
             ),
             featureSettings.enabled.value,
             applicationContext,
@@ -548,8 +566,12 @@ class LockCanvasWallpaperService : WallpaperService() {
             if (animationJob?.isActive != true) drawFrame(currentAnimationTimeSec())
         }
 
-        private fun resolveEffectiveDesign(): CanvasDesign =
-            RuleEvaluator.evaluate(activeDesign, currentSnapshot()).design
+        private fun refreshTimeFormat() {
+            use24Hour = android.text.format.DateFormat.is24HourFormat(applicationContext)
+        }
+
+        private fun resolveEffectiveDesign(snapshot: DynamicDataSnapshot = currentSnapshot()): CanvasDesign =
+            RuleEvaluator.evaluate(activeDesign, snapshot).design
 
         private fun maybeNotifyColorsChanged() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
@@ -565,7 +587,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             }
         }
 
-        private fun drawFrame(animationTimeSec: Float) {
+        private fun drawFrame(animationTimeSec: Float, snapshot: DynamicDataSnapshot? = null) {
             if (!WallpaperFramePolicy.shouldDrawSingleFrame(
                     isVisible = engineVisible && isInteractive,
                     hasValidSurface = isSurfaceValid,
@@ -603,7 +625,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     } else {
                         activeDesign
                     },
-                    snapshot = currentSnapshot(),
+                    snapshot = snapshot ?: currentSnapshot(),
                     animationTimeSec = animationTimeSec,
                     selectedElementId = null,
                     showSafeAreaGuides = false,
