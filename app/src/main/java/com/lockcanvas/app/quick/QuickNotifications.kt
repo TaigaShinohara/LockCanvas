@@ -32,9 +32,11 @@ import kotlinx.coroutines.launch
  * Both are opt-in via [OptionalFeature.QUICK_NOTIFICATION].
  */
 object QuickNotifications {
-    const val CHANNEL_QUICK = "quick_actions"
-    // v2: a channel's importance cannot be raised by the app after creation. v1 was IMPORTANCE_LOW,
-    // which Android auto-bundles into the collapsed "Silent" section (and hides on many lock screens).
+    // v2 for both channels: a channel's importance cannot be raised by the app after creation.
+    // v1 was IMPORTANCE_LOW, which Android auto-bundles into the collapsed "Silent" section and
+    // hides from the lock screen unless "show silent notifications" is on (off by default).
+    const val CHANNEL_QUICK = "quick_actions_v2"
+    private const val CHANNEL_QUICK_V1 = "quick_actions"
     const val CHANNEL_TODO = "quick_todo_v2"
     private const val CHANNEL_TODO_V1 = "quick_todo"
     const val ID_MAIN = 4101
@@ -76,15 +78,25 @@ object QuickNotifications {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = notificationManager(context) ?: return
-        nm.deleteNotificationChannel(CHANNEL_TODO_V1)
+        for (old in listOf(CHANNEL_QUICK_V1, CHANNEL_TODO_V1)) {
+            try {
+                nm.deleteNotificationChannel(old)
+            } catch (_: SecurityException) {
+                // Still in use by a foreground-service notification; removed on a later call.
+            }
+        }
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_QUICK,
                 context.getString(R.string.quick_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = context.getString(R.string.quick_channel_desc)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                // Shown on the lock screen like a normal notification, but never makes a sound or
+                // vibrates (the service re-posts it when the torch or the weather changes).
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
             },
         )
