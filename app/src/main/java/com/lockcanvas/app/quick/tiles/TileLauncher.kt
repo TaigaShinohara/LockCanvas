@@ -1,5 +1,6 @@
 package com.lockcanvas.app.quick.tiles
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -20,10 +21,20 @@ internal object TileLauncher {
                 )
                 service.startActivityAndCollapse(pending)
             } else {
-                @Suppress("DEPRECATION")
-                service.startActivityAndCollapse(flagged)
+                startLegacy(service, flagged)
             }
         }
         if (service.isLocked && service.isSecure) service.unlockAndRun { start() } else start()
+    }
+
+    /**
+     * Android 13 and older only have the Intent overload; the PendingIntent one is API 34. The
+     * caller only reaches this below API 34, where the Intent overload still works, so lint's
+     * targetSdk-based warning does not apply here.
+     */
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun startLegacy(service: TileService, intent: Intent) {
+        service.startActivityAndCollapse(intent)
     }
 }
