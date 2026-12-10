@@ -38,6 +38,7 @@ import com.lockcanvas.app.widget.LockCanvasWidgetProvider
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,6 +59,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** Quiet time after the last edit before the editor draft is written. */
+private const val DRAFT_SAVE_DELAY_MS = 500L
 
 data class SnackbarEvent(
     val message: String,
@@ -160,12 +164,19 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             _onboardingChecked.value = true
             combine(_route, _editorState) { route, state ->
                 state.design.takeIf { route == ScreenRoute.Editor && state.hasUnsavedChanges }
-            }.distinctUntilChanged().collect { draft ->
-                try {
-                    repository.saveDraft(draft)
-                    if (draft == null) collectUnusedImages()
-                } catch (_: IOException) {
-                    _snackbarMessages.tryEmit(SnackbarEvent("下書きを保存できませんでした"))
+            }.distinctUntilChanged().collectLatest { draft ->
+                // Dragging changes the design on every pointer event; writing the
+                // whole preferences file each time kept the disk and the decoders
+                // busy. Save once the edits pause. Clearing the draft stays immediate.
+                if (draft != null) delay(DRAFT_SAVE_DELAY_MS)
+                // A newer draft waits for this write instead of cutting it off.
+                withContext(NonCancellable) {
+                    try {
+                        repository.saveDraft(draft)
+                        if (draft == null) collectUnusedImages()
+                    } catch (_: IOException) {
+                        _snackbarMessages.tryEmit(SnackbarEvent("下書きを保存できませんでした"))
+                    }
                 }
             }
         }

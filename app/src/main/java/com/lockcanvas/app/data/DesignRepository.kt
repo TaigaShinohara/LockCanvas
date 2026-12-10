@@ -20,10 +20,12 @@ import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.model.ShapeElement
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -260,21 +262,29 @@ class DesignRepository(context: Context) {
         }
     }
 
+    // Every write (the editor's draft, onboarding flags) emits new preferences.
+    // Decode the designs only when their stored JSON actually changed, and do it
+    // off the main thread: the wallpaper engine collects on Main.
     val designsFlow: Flow<List<CanvasDesign>> = safePreferencesFlow
-        .map { prefs -> decodeDesigns(prefs[DESIGNS_JSON_KEY]) }
+        .map { prefs -> prefs[DESIGNS_JSON_KEY] }
         .distinctUntilChanged()
+        .map { raw -> decodeDesigns(raw) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     val activeDesignIdFlow: Flow<String> = safePreferencesFlow
         .map { prefs -> prefs[ACTIVE_DESIGN_ID_KEY] ?: PresetDesigns.defaultDesign().id }
         .distinctUntilChanged()
 
     val activeDesignFlow: Flow<CanvasDesign> = safePreferencesFlow
-        .map { prefs ->
-            val designs = decodeDesigns(prefs[DESIGNS_JSON_KEY])
-            val activeId = prefs[ACTIVE_DESIGN_ID_KEY]
+        .map { prefs -> prefs[DESIGNS_JSON_KEY] to prefs[ACTIVE_DESIGN_ID_KEY] }
+        .distinctUntilChanged()
+        .map { (raw, activeId) ->
+            val designs = decodeDesigns(raw)
             designs.firstOrNull { it.id == activeId } ?: designs.first()
         }
         .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     val onboardingCompletedVersionFlow: Flow<Int> = safePreferencesFlow
         .map { prefs -> prefs[ONBOARDING_COMPLETED_VERSION_KEY] ?: 0 }
