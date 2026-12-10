@@ -15,13 +15,13 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.BatteryManager
 import android.provider.AlarmClock
-import android.provider.MediaStore
 import android.widget.RemoteViews
 import com.lockcanvas.app.MainActivity
 import com.lockcanvas.app.R
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.quick.QuickApps
 import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,8 +207,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             val cameraPending = PendingIntent.getActivity(
                 context,
                 2,
-                // Open the camera app itself; a capture request would discard the photo.
-                Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+                // Open the camera app itself (the one chosen in settings, if any).
+                QuickApps.cameraIntent(context),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_camera_button, cameraPending)

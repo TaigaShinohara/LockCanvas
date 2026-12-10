@@ -38,12 +38,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lockcanvas.app.R
 import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.quick.AppEntry
 import com.lockcanvas.app.quick.AppFilter
 import com.lockcanvas.app.quick.QuickActionSettings
 import com.lockcanvas.app.quick.QuickApps
 import com.lockcanvas.app.quick.QuickNotifications
+import com.lockcanvas.app.widget.LockCanvasWidgetProvider
 
-/** Opt-in settings for the lock-screen notification, ToDo visibility and the payment app. */
+/** Opt-in settings for the lock-screen notification, ToDo visibility and the payment / camera apps. */
 @Composable
 internal fun QuickActionSection(
     enabled: Set<OptionalFeature>,
@@ -53,8 +55,10 @@ internal fun QuickActionSection(
     val context = LocalContext.current
     var notificationsGranted by remember { mutableStateOf(QuickNotifications.hasPostPermission(context)) }
     var paymentPackage by remember { mutableStateOf(QuickActionSettings.paymentPackage(context)) }
+    var cameraPackage by remember { mutableStateOf(QuickActionSettings.cameraPackage(context)) }
     var showDenied by rememberSaveable { mutableStateOf(false) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
+    var showCameraPicker by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         notificationsGranted = QuickNotifications.hasPostPermission(context)
@@ -100,6 +104,16 @@ internal fun QuickActionSection(
             )
         },
     )
+    ListItem(
+        modifier = Modifier.clickable { showCameraPicker = true },
+        headlineContent = { Text(stringResource(R.string.quick_settings_camera_app)) },
+        supportingContent = {
+            Text(
+                cameraPackage?.let { QuickApps.labelOf(context, it) ?: it }
+                    ?: stringResource(R.string.quick_settings_camera_unset),
+            )
+        },
+    )
 
     if (showDenied) {
         AlertDialog(
@@ -122,7 +136,9 @@ internal fun QuickActionSection(
     }
 
     if (showPicker) {
-        PaymentAppPickerDialog(
+        AppPickerDialog(
+            title = stringResource(R.string.quick_settings_payment_app),
+            loadApps = QuickApps::launchableApps,
             onDismiss = { showPicker = false },
             onSelect = { pkg ->
                 QuickActionSettings.setPaymentPackage(context, pkg)
@@ -132,17 +148,38 @@ internal fun QuickActionSection(
             },
         )
     }
+
+    if (showCameraPicker) {
+        AppPickerDialog(
+            title = stringResource(R.string.quick_settings_camera_app),
+            loadApps = QuickApps::cameraApps,
+            onDismiss = { showCameraPicker = false },
+            onSelect = { pkg ->
+                QuickActionSettings.setCameraPackage(context, pkg)
+                cameraPackage = pkg
+                showCameraPicker = false
+                // The notification and the widget both carry the camera button.
+                QuickNotifications.sync(context)
+                LockCanvasWidgetProvider.refreshWidgets(context)
+            },
+        )
+    }
 }
 
 @Composable
-private fun PaymentAppPickerDialog(onDismiss: () -> Unit, onSelect: (String?) -> Unit) {
+private fun AppPickerDialog(
+    title: String,
+    loadApps: (android.content.Context) -> List<AppEntry>,
+    onDismiss: () -> Unit,
+    onSelect: (String?) -> Unit,
+) {
     val context = LocalContext.current
-    val apps = remember { QuickApps.launchableApps(context) }
+    val apps = remember { loadApps(context) }
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(query, apps) { AppFilter.filter(apps, query) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.quick_settings_payment_app)) },
+        title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(
