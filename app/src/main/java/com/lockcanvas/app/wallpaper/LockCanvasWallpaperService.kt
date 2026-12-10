@@ -173,6 +173,10 @@ class LockCanvasWallpaperService : WallpaperService() {
                 registeredLegacyEngine = true
             }
             setTouchEventsEnabled(true)
+            // Decode photos off the drawing thread; draw again once they are in memory.
+            renderer.onImagesReady = {
+                if (engineVisible && animationJob?.isActive != true) drawFrame(currentAnimationTimeSec())
+            }
             refreshTimeFormat()
             refreshStickyBatteryState()
             observeActiveDesign()
@@ -383,6 +387,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 registeredLegacyEngine = false
                 WallpaperLauncher.onLegacyEngineDisconnected()
             }
+            renderer.onImagesReady = null
             renderer.clearImageCache()
             super.onDestroy()
         }
@@ -605,6 +610,15 @@ class LockCanvasWallpaperService : WallpaperService() {
                 return
             }
 
+            val design = if (homeOnly && activeDesign.hideOnHomeScreen) {
+                activeDesign.copy(elements = emptyList(), rules = emptyList())
+            } else {
+                activeDesign
+            }
+            // A photo still decoding in the background: keep the previous frame rather
+            // than flash the design without it. onImagesReady draws again.
+            if (!renderer.imagesReady(design, surfaceWidth, surfaceHeight)) return
+
             val canvas = try {
                 holder.lockHardwareCanvas()
             } catch (_: Throwable) {
@@ -620,11 +634,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     canvas = canvas,
                     width = surfaceWidth,
                     height = surfaceHeight,
-                    design = if (homeOnly && activeDesign.hideOnHomeScreen) {
-                        activeDesign.copy(elements = emptyList(), rules = emptyList())
-                    } else {
-                        activeDesign
-                    },
+                    design = design,
                     snapshot = snapshot ?: currentSnapshot(),
                     animationTimeSec = animationTimeSec,
                     selectedElementId = null,

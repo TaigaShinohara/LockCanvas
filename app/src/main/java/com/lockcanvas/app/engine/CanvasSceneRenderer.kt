@@ -6,15 +6,15 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.LruCache
 import java.util.Locale
 import com.lockcanvas.app.data.CanvasImageStore
@@ -32,6 +32,9 @@ import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.model.TextFont
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -70,7 +73,11 @@ class CanvasSceneRenderer(
     private val workClipPath = Path()
     private val shapePath = Path()
     private val textBounds = Rect()
-    private val effects = SceneEffectPainter()
+    private val gradients = GradientCache()
+    private val effects = SceneEffectPainter(gradients)
+    private val chargingArcRect = RectF()
+    private val chargingBold: Typeface by lazy { Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+    private val chargingRegular: Typeface by lazy { Typeface.create(Typeface.DEFAULT, Typeface.NORMAL) }
     private val pose = ElementPose()
     private val hsv = FloatArray(3)
     private val typefaces = HashMap<Int, Typeface>()
@@ -263,12 +270,9 @@ class CanvasSceneRenderer(
         canvas.drawCircle(centerX, centerY, radius, strokePaint)
 
         // Progress arc for the battery percent.
-        val arcRect = RectF(
-            centerX - radius,
-            centerY - radius,
-            centerX + radius,
-            centerY + radius,
-        )
+        val arcRect = chargingArcRect.apply {
+            set(centerX - radius, centerY - radius, centerX + radius, centerY + radius)
+        }
         strokePaint.color = Color.rgb(52, 211, 153)
         strokePaint.strokeWidth = 10f * unitScale
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -284,7 +288,7 @@ class CanvasSceneRenderer(
         // Percent and label inside the ring.
         textPaint.color = Color.WHITE
         textPaint.textSize = 52f * unitScale
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = chargingBold
         val percentText = "${snapshot.batteryPercent.coerceIn(0, 100)}%"
         textPaint.getTextBounds(percentText, 0, percentText.length, textBounds)
         canvas.drawText(
@@ -294,7 +298,7 @@ class CanvasSceneRenderer(
             textPaint,
         )
         textPaint.textSize = 16f * unitScale
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textPaint.typeface = chargingRegular
         textPaint.color = Color.rgb(167, 243, 208)
         canvas.drawText("充電中", centerX, centerY + 30f * unitScale, textPaint)
     }
@@ -339,12 +343,75 @@ class CanvasSceneRenderer(
 
     private var showMissingImagePlaceholder = true
     /** Photos that could not be opened. Retrying every frame would only throw again. */
-    private val unreadableImages = HashSet<String>()
+    private val unreadableImages: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Pixel size of each photo, packed as width shl 32 or height. Imported photos get a
+     * fresh file name, so a size never goes stale. Without it every frame opened the
+     * file just to read its header before it could even look in the cache.
+     */
+    private val imageSizes = ConcurrentHashMap<String, Long>()
+
+    /**
+     * When set, photos that are not in memory yet are decoded on a background thread
+     * instead of the drawing thread, and this runs on the main thread once one is ready.
+     * The wallpaper uses it so the lock screen never stalls on a decode; the in-app
+     * previews leave it null and decode inline as before.
+     */
+    var onImagesReady: (() -> Unit)? = null
+    private val decodingImages: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /**
+     * Background mode only: the decoded photos of the design being shown, held outside
+     * the LRU cache. A photo larger than the cache (possible on low-memory phones) would
+     * otherwise be dropped right after decoding and the frame would never be ready.
+     * [imagesReady] trims it to the current design.
+     */
+    private val pinnedBitmaps = ConcurrentHashMap<String, Bitmap>()
+    /** Bumped by [clearImageCache] so a decode that finishes afterwards is dropped. */
+    @Volatile private var cacheGeneration = 0
 
     fun clearImageCache() {
+        cacheGeneration++
         bitmapCache.evictAll()
+        pinnedBitmaps.clear()
         unreadableImages.clear()
+        imageSizes.clear()
     }
+
+    /**
+     * True when every photo the design shows is in memory (or known to be unreadable),
+     * so a frame can be drawn complete. Otherwise starts the missing decodes in the
+     * background (see [onImagesReady]) and returns false.
+     */
+    fun imagesReady(design: CanvasDesign, width: Int, height: Int): Boolean {
+        if (context == null || width <= 0 || height <= 0) return true
+        var ready = true
+        var shownKeys: HashSet<String>? = null
+        for (element in design.elements) {
+            if (element !is ImageElement || !element.visible) continue
+            val uriString = element.uriString
+            val targetW = imageTargetWidth(element, width)
+            val targetH = imageTargetHeight(element, height)
+            imageSizes[uriString]?.let {
+                (shownKeys ?: HashSet<String>().also { set -> shownKeys = set }) +=
+                    bitmapCacheKey(uriString, it, targetW, targetH)
+            }
+            if (loadBitmapSafely(uriString, targetW, targetH) == null &&
+                uriString.isNotBlank() && uriString !in unreadableImages
+            ) {
+                ready = false
+            }
+        }
+        if (pinnedBitmaps.isNotEmpty()) pinnedBitmaps.keys.retainAll(shownKeys.orEmpty())
+        return ready
+    }
+
+    // Size the photo is drawn at, including the part's own scale. Matches drawImage.
+    private fun imageTargetWidth(element: ImageElement, width: Int): Float =
+        (element.widthFraction * width).coerceAtLeast(24f) * element.scale.coerceAtLeast(0.1f)
+
+    private fun imageTargetHeight(element: ImageElement, height: Int): Float =
+        (element.heightFraction * height).coerceAtLeast(24f) * element.scale.coerceAtLeast(0.1f)
 
     private fun drawBackground(
         canvas: Canvas,
@@ -362,15 +429,7 @@ class CanvasSceneRenderer(
         val primary = design.backgroundColorArgb.toInt()
         if (design.backgroundGradientEnabled) {
             val secondary = design.secondaryBackgroundColorArgb.toInt()
-            bgPaint.shader = LinearGradient(
-                0f,
-                0f,
-                0f,
-                height.toFloat(),
-                primary,
-                secondary,
-                Shader.TileMode.CLAMP,
-            )
+            bgPaint.shader = gradients.linear(0f, 0f, 0f, height.toFloat(), primary, secondary)
         } else {
             bgPaint.shader = null
             bgPaint.color = primary
@@ -395,10 +454,9 @@ class CanvasSceneRenderer(
         strokePaint.color = applyAlpha(element.strokeColorArgb.toInt(), alphaFactor)
         strokePaint.strokeWidth = (element.strokeWidthDp * unitScale).coerceAtLeast(0f)
         if (element.fillColor2Argb != 0L) {
-            fillPaint.shader = LinearGradient(
+            fillPaint.shader = gradients.linear(
                 0f, -h / 2f, 0f, h / 2f,
                 fillPaint.color, applyAlpha(element.fillColor2Argb.toInt(), alphaFactor),
-                Shader.TileMode.CLAMP,
             )
         }
         if (element.glowDp > 0f) {
@@ -530,11 +588,10 @@ class CanvasSceneRenderer(
 
         if (element.gradientColorArgb != 0L) {
             val paintAlpha = Color.alpha(textPaint.color)
-            textPaint.shader = LinearGradient(
+            textPaint.shader = gradients.linear(
                 0f, -totalHeight / 2f, 0f, totalHeight / 2f,
                 textPaint.color or 0xFF000000.toInt(),
                 applyAlpha(element.gradientColorArgb.toInt(), 1f) or 0xFF000000.toInt(),
-                Shader.TileMode.CLAMP,
             )
             textPaint.alpha = paintAlpha
         }
@@ -641,8 +698,11 @@ class CanvasSceneRenderer(
         val bounds = RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
         val alphaFactor = element.alpha.coerceIn(0f, 1f)
 
-        val drawnScale = element.scale.coerceAtLeast(0.1f)
-        val bitmap = loadBitmapSafely(element.uriString, w * drawnScale, h * drawnScale)
+        val bitmap = loadBitmapSafely(
+            element.uriString,
+            imageTargetWidth(element, width),
+            imageTargetHeight(element, height),
+        )
         if (bitmap != null && !bitmap.isRecycled) {
             canvas.save()
             workClipPath.reset()
@@ -763,27 +823,84 @@ class CanvasSceneRenderer(
     private fun loadBitmapSafely(uriString: String, targetWidth: Float, targetHeight: Float): Bitmap? {
         val ctx = context ?: return null
         if (uriString.isBlank() || uriString in unreadableImages) return null
+        val async = onImagesReady != null
+        val size = imageSizes[uriString] ?: run {
+            // Reading the header is file I/O too: in background mode leave it to the worker.
+            if (async) {
+                requestDecode(ctx, uriString, targetWidth, targetHeight)
+                return null
+            }
+            readImageSize(ctx, uriString) ?: return null
+        }
+        val cacheKey = bitmapCacheKey(uriString, size, targetWidth, targetHeight)
+        (bitmapCache.get(cacheKey) ?: pinnedBitmaps[cacheKey])?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        if (async) {
+            requestDecode(ctx, uriString, targetWidth, targetHeight)
+            return null
+        }
+        return decodeIntoCache(ctx, uriString, sampleSizeFor(size, targetWidth, targetHeight), cacheKey)
+    }
+
+    private fun sampleSizeFor(size: Long, targetWidth: Float, targetHeight: Float): Int =
+        bitmapSampleSize((size ushr 32).toInt(), size.toInt(), targetWidth, targetHeight)
+
+    private fun bitmapCacheKey(uriString: String, size: Long, targetWidth: Float, targetHeight: Float): String =
+        "$uriString@${sampleSizeFor(size, targetWidth, targetHeight)}"
+
+    private fun readImageSize(ctx: Context, uriString: String): Long? {
+        val size = runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(Uri.parse(uriString))?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) null
+            else (opts.outWidth.toLong() shl 32) or opts.outHeight.toLong()
+        }.getOrNull()
+        if (size == null) unreadableImages += uriString else imageSizes[uriString] = size
+        return size
+    }
+
+    private fun decodeIntoCache(ctx: Context, uriString: String, sampleSize: Int, cacheKey: String): Bitmap? {
+        val generation = cacheGeneration
         return runCatching {
             val uri = Uri.parse(uriString)
             val resolver = ctx.contentResolver
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-            val sampleSize = bitmapSampleSize(opts.outWidth, opts.outHeight, targetWidth, targetHeight)
-            val cacheKey = "$uriString@$sampleSize"
-            bitmapCache.get(cacheKey)?.let { cached ->
-                if (!cached.isRecycled) return@runCatching cached
-            }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val rawBmp = resolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             }
             val bmp = rawBmp?.let { CanvasImageStore.applyExifOrientation(resolver, uri, it) }
-            if (bmp != null) {
+            if (bmp == null) {
+                unreadableImages += uriString
+            } else if (generation == cacheGeneration) {
                 bitmapCache.put(cacheKey, bmp)
+                if (onImagesReady != null) pinnedBitmaps[cacheKey] = bmp
             }
-            if (bmp == null) unreadableImages += uriString
             bmp
         }.onFailure { unreadableImages += uriString }.getOrNull()
+    }
+
+    /** Decodes one photo on the shared worker thread, once per photo at a time. */
+    private fun requestDecode(ctx: Context, uriString: String, targetWidth: Float, targetHeight: Float) {
+        if (!decodingImages.add(uriString)) return
+        val generation = cacheGeneration
+        imageDecoder.execute {
+            try {
+                if (generation != cacheGeneration) return@execute
+                val size = imageSizes[uriString] ?: readImageSize(ctx, uriString) ?: return@execute
+                val cacheKey = bitmapCacheKey(uriString, size, targetWidth, targetHeight)
+                if (bitmapCache.get(cacheKey) == null && pinnedBitmaps[cacheKey] == null) {
+                    decodeIntoCache(ctx, uriString, sampleSizeFor(size, targetWidth, targetHeight), cacheKey)
+                }
+            } finally {
+                decodingImages.remove(uriString)
+                if (generation == cacheGeneration) {
+                    mainHandler.post { onImagesReady?.invoke() }
+                }
+            }
+        }
     }
 
 
@@ -896,6 +1013,15 @@ class CanvasSceneRenderer(
         return Color.argb(outAlpha, Color.red(argb), Color.green(argb), Color.blue(argb))
     }
 }
+
+/** One background thread shared by every renderer for photo decoding. */
+private val imageDecoder: ExecutorService by lazy {
+    Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LockCanvas-image").apply { isDaemon = true }
+    }
+}
+
+private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
 /**
  * Largest power-of-two downsampling that still center-crops into the target

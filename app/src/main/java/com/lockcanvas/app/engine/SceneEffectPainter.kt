@@ -76,7 +76,12 @@ object ShapePaths {
  * Draws full-scene effects. Every effect is a pure function of time, so no
  * particle state has to survive between frames or engine restarts.
  */
-class SceneEffectPainter {
+class SceneEffectPainter internal constructor(
+    /** Shared with the renderer so steady gradients (sky, liquid) are built once. */
+    private val gradients: GradientCache,
+) {
+    constructor() : this(GradientCache())
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -92,7 +97,7 @@ class SceneEffectPainter {
         val hour = snapshot.hourFraction
         val topColor = SkyPalette.topColor(hour)
         val bottomColor = SkyPalette.bottomColor(hour)
-        paint.shader = LinearGradient(0f, 0f, 0f, h, topColor, bottomColor, Shader.TileMode.CLAMP)
+        paint.shader = gradients.linear(0f, 0f, 0f, h, topColor, bottomColor)
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
 
@@ -438,10 +443,9 @@ class SceneEffectPainter {
                 paint.shader = null
                 paint.color = withAlpha(base, 70)
             } else {
-                paint.shader = LinearGradient(
+                paint.shader = gradients.linear(
                     0f, surfaceY - amp * 2f, 0f, h,
                     withAlpha(base, 150), withAlpha(SkyPalette.lerpColor(base, Color.BLACK, 0.45f), 215),
-                    Shader.TileMode.CLAMP,
                 )
             }
             canvas.drawPath(path, paint)
