@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LockCanvas"
 include(":app")
+include(":baselineprofile")

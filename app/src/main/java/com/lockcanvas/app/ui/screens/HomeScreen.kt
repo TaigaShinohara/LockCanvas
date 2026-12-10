@@ -108,9 +108,12 @@ fun HomeScreen(
     var pendingDeleteDesign by remember { mutableStateOf<CanvasDesign?>(null) }
 
     // Shared clock for the moving thumbnails, read only while drawing and
-    // advanced at about 30 fps so the gallery stays light.
+    // advanced at about 30 fps so the gallery stays light. With no moving
+    // design in the list it does not run at all.
     val clock = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    val anyAnimated = remember(designs) { designs.any { SceneAnimation.frameIntervalMs(it) != null } }
+    LaunchedEffect(anyAnimated) {
+        if (!anyAnimated) return@LaunchedEffect
         var startNanos = -1L
         var lastNanos = 0L
         while (true) {
