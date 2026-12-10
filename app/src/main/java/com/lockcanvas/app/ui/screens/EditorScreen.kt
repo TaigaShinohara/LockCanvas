@@ -139,6 +139,7 @@ import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.engine.SceneAnimation
 import com.lockcanvas.app.engine.SceneInteraction
 import com.lockcanvas.app.engine.TouchPoint
+import com.lockcanvas.app.model.ElementFx
 import com.lockcanvas.app.model.AnalogClockElement
 import com.lockcanvas.app.model.BackgroundMode
 import com.lockcanvas.app.model.CanvasDesign
@@ -164,6 +165,7 @@ import com.lockcanvas.app.ui.theme.EditorColorSwatches
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.Channel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -227,20 +229,61 @@ fun EditorScreen(
         state.effectiveSnapshot(liveSnapshot)
     }
 
-    val matchedRuleIds = remember(state.design, effectiveSnapshot) {
-        RuleEvaluator.evaluate(state.design, effectiveSnapshot).matchedRuleIds
+    val effectiveDesign = remember(state.design, effectiveSnapshot) {
+        RuleEvaluator.evaluate(state.design, effectiveSnapshot)
     }
+    val matchedRuleIds = effectiveDesign.matchedRuleIds
 
     // One clock drives every animation. It is read only while drawing, so a
     // new frame repaints the canvas without recomposing the editor.
     val clock = remember { mutableFloatStateOf(0f) }
     val showChargingAnimation = chargingAnimationEnabled && effectiveSnapshot.isCharging
+    // How often the design itself needs a new frame: 0 for smooth motion, the
+    // seconds interval for designs that only show seconds, null when it is still.
+    val ownTickMs: Long? = if (showChargingAnimation) {
+        0L
+    } else {
+        SceneAnimation.frameIntervalMs(effectiveDesign.design)?.let { interval ->
+            if (interval >= SceneAnimation.SECONDS_INTERVAL_MS) interval else 0L
+        }
+    }
+    // Entrance replays, preview touches and taps animate for a moment only. The end
+    // time is a plain holder, not state: preview touches arrive many times a second
+    // and must not recompose the editor. A conflated channel wakes the clock instead.
+    val transientUntilSec = remember { floatArrayOf(0f) }
+    val clockWake = remember { Channel<Unit>(Channel.CONFLATED) }
+    val keepAnimatingFor: (Float) -> Unit = { seconds ->
+        transientUntilSec[0] = maxOf(transientUntilSec[0], clock.floatValue + seconds)
+        clockWake.trySend(Unit)
+    }
+    val currentOwnTickMs by rememberUpdatedState(ownTickMs)
+    LaunchedEffect(ownTickMs) { clockWake.trySend(Unit) }
     LaunchedEffect(Unit) {
-        var startNanos = -1L
+        // The clock only runs while something moves, so a still design is no longer
+        // repainted at the display's refresh rate. It resumes where it stopped.
+        var lastFrameNanos = -1L
+        var lastTickNanos = Long.MIN_VALUE / 2
+        var pendingNanos = 0L
         while (true) {
+            val ownTick = currentOwnTickMs
+            val tickNanos = when {
+                clock.floatValue < transientUntilSec[0] -> 0L
+                ownTick != null -> ownTick * 1_000_000L
+                else -> null
+            }
+            if (tickNanos == null) {
+                clockWake.receive()
+                lastFrameNanos = -1L
+                continue
+            }
             withFrameNanos { frameNanos ->
-                if (startNanos < 0L) startNanos = frameNanos
-                clock.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+                if (lastFrameNanos >= 0L) pendingNanos += frameNanos - lastFrameNanos
+                lastFrameNanos = frameNanos
+                if (frameNanos - lastTickNanos >= tickNanos) {
+                    lastTickNanos = frameNanos
+                    clock.floatValue += pendingNanos / 1_000_000_000f
+                    pendingNanos = 0L
+                }
             }
         }
     }
@@ -264,8 +307,16 @@ fun EditorScreen(
         previewTouches.add(PreviewTouch(x, y, now))
         if (previewTouches.size > 18) previewTouches.removeAt(0)
         if (hitId != null) previewTaps[hitId] = now
+        keepAnimatingFor(maxOf(SceneAnimation.TOUCH_LIFETIME_SEC, ElementFx.TAP_DURATION_SEC) + 0.1f)
     }
-    val replayEntrance: () -> Unit = { wakeStartSec = clock.floatValue }
+    val replayEntrance: () -> Unit = {
+        wakeStartSec = clock.floatValue
+        keepAnimatingFor(SceneAnimation.entranceEndSec(state.design) + 0.1f)
+    }
+    val previewTap: (String) -> Unit = { id ->
+        previewTaps[id] = clock.floatValue
+        keepAnimatingFor(ElementFx.TAP_DURATION_SEC + 0.1f)
+    }
 
     var pendingReplaceImageElementId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingImageAsBackground by rememberSaveable { mutableStateOf(false) }
@@ -598,7 +649,7 @@ fun EditorScreen(
                                     onUseAsBackground = onUseAsBackground,
                                     optionalFeatures = optionalFeatures,
                                     onReplayEntrance = replayEntrance,
-                                    onPreviewTap = { id -> previewTaps[id] = clock.floatValue },
+                                    onPreviewTap = previewTap,
                                     onBringForward = onBringForward,
                                     onSendBackward = onSendBackward,
                                     onDuplicate = onDuplicateElement,
