@@ -61,6 +61,8 @@
     <string name="quick_settings_manage_todo">Manage ToDo</string>
     <string name="quick_settings_payment_app">Payment app</string>
     <string name="quick_settings_payment_unset">Not set (the Pay button is hidden)</string>
+    <string name="quick_settings_camera_app">Camera app</string>
+    <string name="quick_settings_camera_unset">Not set (the phone\'s default camera; asks each time if there are several)</string>
     <string name="quick_picker_search">Search apps</string>
     <string name="quick_picker_clear">Clear</string>
     <string name="quick_perm_denied_title">Notifications are not allowed</string>
