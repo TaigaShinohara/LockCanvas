@@ -195,7 +195,12 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         if (feature == OptionalFeature.QUICK_NOTIFICATION || feature == OptionalFeature.QUICK_TODO_ON_LOCKSCREEN) {
             QuickNotifications.sync(context)
         }
-        viewModelScope.launch { EnvironmentDataProvider.clearLocationIfDisabled(context) }
+        viewModelScope.launch {
+            EnvironmentDataProvider.clearLocationIfDisabled(context)
+            // The quick-actions notification shows the cached weather; re-post it so turning
+            // weather off removes it now instead of at the service's next 30 min refresh.
+            QuickNotifications.notifyMain(context)
+        }
         if (!enabled) {
             if (feature == OptionalFeature.CALENDAR_TITLES || feature == OptionalFeature.WALLPAPER_CALENDAR) {
                 previewEnvironment = previewEnvironment.copy(event = null)
@@ -217,6 +222,8 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                     previewEnvironment = previewEnvironment.copy(weather = weather)
                     _liveSnapshot.value = readSystemSnapshot()
                     LockCanvasWidgetProvider.refreshWidgets(context)
+                    // Show freshly fetched weather in the quick-actions notification right away.
+                    QuickNotifications.notifyMain(context)
                     delay(30L * 60_000)
                 }
             }
