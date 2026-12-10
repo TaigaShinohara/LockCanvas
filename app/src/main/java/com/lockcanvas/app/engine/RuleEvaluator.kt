@@ -19,28 +19,57 @@ data class EffectiveDesign(
 )
 
 object TemplateFormatter {
+    /**
+     * Fills `{key}` placeholders. Runs on every text element of every wallpaper
+     * frame, so it scans the template once instead of chaining 19 replace calls
+     * (each a full copy) and avoids String.format. Unknown keys stay as written.
+     */
     fun format(template: String, snapshot: DynamicDataSnapshot): String {
-        if (!template.contains('{')) return template
-        return template
-            .replace("{time}", snapshot.timeText)
-            .replace("{date}", snapshot.dateText)
-            .replace("{weekday}", snapshot.weekdayText)
-            .replace("{battery}", "${snapshot.batteryPercent}%")
-            .replace("{charging_status}", snapshot.chargingLabel)
-            .replace("{weather_temp}", snapshot.weatherTempText)
-            .replace("{next_event}", snapshot.nextEventText)
-            .replace("{countdown}", formatCountdown(snapshot.minutesToNextEvent))
-            .replace("{hour}", "%02d".format(snapshot.hourOfDay))
-            .replace("{minute}", "%02d".format(snapshot.minuteOfHour))
-            .replace("{second}", "%02d".format(snapshot.secondOfMinute.toInt().coerceIn(0, 59)))
-            .replace("{year}", snapshot.year.toString())
-            .replace("{month}", snapshot.monthOfYear.toString())
-            .replace("{day}", snapshot.dayOfMonth.toString())
-            .replace("{day_progress}", "${(snapshot.dayProgress * 100f).toInt()}%")
-            .replace("{year_progress}", "${(snapshot.yearProgress * 100f).toInt()}%")
-            .replace("{year_left}", snapshot.daysLeftInYear.toString())
-            .replace("{greeting}", greeting(snapshot.hourOfDay))
+        var open = template.indexOf('{')
+        if (open < 0) return template
+        val out = StringBuilder(template.length + 16)
+        var copied = 0
+        while (open >= 0) {
+            val close = template.indexOf('}', open + 1)
+            if (close < 0) break
+            val value = valueFor(template.substring(open + 1, close), snapshot)
+            if (value == null) {
+                // Not a placeholder: keep the brace and look again just after it.
+                open = template.indexOf('{', open + 1)
+                continue
+            }
+            out.append(template, copied, open).append(value)
+            copied = close + 1
+            open = template.indexOf('{', copied)
+        }
+        if (copied == 0) return template
+        return out.append(template, copied, template.length).toString()
     }
+
+    private fun valueFor(key: String, snapshot: DynamicDataSnapshot): String? = when (key) {
+        "time" -> snapshot.timeText
+        "date" -> snapshot.dateText
+        "weekday" -> snapshot.weekdayText
+        "battery" -> "${snapshot.batteryPercent}%"
+        "charging_status" -> snapshot.chargingLabel
+        "weather_temp" -> snapshot.weatherTempText
+        "next_event" -> snapshot.nextEventText
+        "countdown" -> formatCountdown(snapshot.minutesToNextEvent)
+        "hour" -> twoDigits(snapshot.hourOfDay)
+        "minute" -> twoDigits(snapshot.minuteOfHour)
+        "second" -> twoDigits(snapshot.secondOfMinute.toInt().coerceIn(0, 59))
+        "year" -> snapshot.year.toString()
+        "month" -> snapshot.monthOfYear.toString()
+        "day" -> snapshot.dayOfMonth.toString()
+        "day_progress" -> "${(snapshot.dayProgress * 100f).toInt()}%"
+        "year_progress" -> "${(snapshot.yearProgress * 100f).toInt()}%"
+        "year_left" -> snapshot.daysLeftInYear.toString()
+        "greeting" -> greeting(snapshot.hourOfDay)
+        else -> null
+    }
+
+    private fun twoDigits(value: Int): String =
+        if (value in 0..9) "0$value" else value.toString()
 
     fun greeting(hourOfDay: Int): String = when (hourOfDay) {
         in 5..9 -> "おはよう"
