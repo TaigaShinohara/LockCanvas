@@ -67,8 +67,6 @@ import com.lockcanvas.app.model.PresetDesigns
 fun SettingsInfoScreen(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
-    onLaunchWallpaperPicker: () -> Unit,
-    onReplayOnboarding: () -> Unit,
     onResetToPresets: () -> Unit,
     optionalFeatures: Set<OptionalFeature>,
     onSetOptionalFeature: (OptionalFeature, Boolean) -> Unit,
@@ -108,7 +106,7 @@ fun SettingsInfoScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     FilledTonalButton(
-                        onClick = onLaunchWallpaperPicker,
+                        onClick = onBack,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -119,7 +117,7 @@ fun SettingsInfoScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("壁紙の設定画面を開く")
+                        Text("壁紙を選ぶ")
                     }
                 }
             }
@@ -136,7 +134,7 @@ fun SettingsInfoScreen(
             SpecListItem(
                 icon = Icons.Outlined.Wallpaper,
                 headline = "壁紙の設定と反映",
-                supporting = "エディターの壁紙ボタンで、表示するデザインを選べます。適用中のデザインの編集は、保存すると反映されます",
+                supporting = "好きな壁紙をタップして「このデザインを使う」を選びます。使用中の壁紙を変えずに編集内容を残すには「コピーを保存」を選びます",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -179,16 +177,6 @@ fun SettingsInfoScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
-            SettingsSectionLabel("ヘルプ", MaterialTheme.colorScheme.primary)
-            TextButton(
-                onClick = onReplayOnboarding,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(48.dp),
-            ) {
-                Text("初回ガイドをもう一度見る")
-            }
             SettingsSectionLabel("取り消せない操作", MaterialTheme.colorScheme.error)
             TextButton(
                 onClick = { showResetDialog = true },

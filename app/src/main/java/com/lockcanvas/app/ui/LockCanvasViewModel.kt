@@ -26,12 +26,9 @@ import com.lockcanvas.app.model.ConditionalRule
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.ImageElement
-import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
-import com.lockcanvas.app.ui.onboarding.CURRENT_ONBOARDING_VERSION
-import com.lockcanvas.app.ui.onboarding.OnboardingGoal
 import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
 import com.lockcanvas.app.wallpaper.WallpaperLauncher
 import com.lockcanvas.app.widget.LockCanvasWidgetProvider
@@ -66,7 +63,6 @@ private const val DRAFT_SAVE_DELAY_MS = 500L
 data class SnackbarEvent(
     val message: String,
     val actionLabel: String? = null,
-    val openWallpaperPickerOnAction: Boolean = false,
     val undoOnAction: Boolean = false,
 )
 
@@ -78,24 +74,27 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = PresetDesigns.all(),
+            initialValue = emptyList(),
         )
 
     val activeDesignId: StateFlow<String> = repository.activeDesignIdFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = PresetDesigns.defaultDesign().id,
+            initialValue = "",
         )
 
     private val _route = MutableStateFlow<ScreenRoute>(ScreenRoute.Home)
     val route: StateFlow<ScreenRoute> = _route.asStateFlow()
 
-    private val _onboardingChecked = MutableStateFlow(false)
-    val onboardingChecked: StateFlow<Boolean> = _onboardingChecked.asStateFlow()
-
-    private val _onboardingGoal = MutableStateFlow(OnboardingGoal.UNDECIDED)
-    val onboardingGoal: StateFlow<OnboardingGoal> = _onboardingGoal.asStateFlow()
+    private val _ready = MutableStateFlow(false)
+    val ready = _ready.asStateFlow()
+    private val _homeActive = MutableStateFlow(false)
+    val homeActive = _homeActive.asStateFlow()
+    val pendingWallpaperId = repository.pendingWallpaperIdFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val _saving = MutableStateFlow(false)
+    val saving = _saving.asStateFlow()
 
     private val _editorState = MutableStateFlow(EditorUiState())
     val editorState: StateFlow<EditorUiState> = _editorState.asStateFlow()
@@ -150,18 +149,13 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             receiverRegistered = true
         }
         viewModelScope.launch {
-            val completedVersion = repository.onboardingCompletedVersionFlow.first()
-            val savedGoal = OnboardingGoal.fromKey(repository.onboardingGoalKeyFlow.first())
-            _onboardingGoal.value = savedGoal
-            if (completedVersion < CURRENT_ONBOARDING_VERSION) {
-                _route.value = ScreenRoute.Onboarding
-            } else {
-                repository.readDraft()?.let { draft ->
-                    openEditor(draft)
-                    _editorState.update { it.copy(hasUnsavedChanges = true) }
-                }
+            repository.readDraft()?.let { draft ->
+                openEditor(draft)
+                _editorState.update { it.copy(hasUnsavedChanges = true) }
             }
-            _onboardingChecked.value = true
+            designs.first { it.isNotEmpty() }
+            activeDesignId.first { it.isNotEmpty() }
+            _ready.value = true
             combine(_route, _editorState) { route, state ->
                 state.design.takeIf { route == ScreenRoute.Editor && state.hasUnsavedChanges }
             }.distinctUntilChanged().collectLatest { draft ->
@@ -259,22 +253,31 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         val active = WallpaperLauncher.isLockCanvasActive(getApplication())
         _isWallpaperActive.value = active
         _liveSnapshot.value = readSystemSnapshot()
-        if (active) {
-            viewModelScope.launch {
-                if (!repository.firstSuccessAchievedFlow.first()) repository.markFirstSuccessAchieved()
-            }
-        }
+        _homeActive.value = WallpaperLauncher.isHomeActive(getApplication())
     }
 
     fun wallpaperPickerFinished(accepted: Boolean) {
-        val previouslyActive = _isWallpaperActive.value
         refreshWallpaperStatus()
-        when {
-            _isWallpaperActive.value && (accepted || !previouslyActive) ->
-                _snackbarMessages.tryEmit(SnackbarEvent("ロック画面に設定できました"))
-            accepted && !_isWallpaperActive.value -> _snackbarMessages.tryEmit(
-                SnackbarEvent("ロック画面への適用を確認できません。設定先を確認してください"),
-            )
+        if (_isWallpaperActive.value) {
+            confirmWallpaper()
+        } else {
+            val message = if (accepted) "ロック画面への設定を確認できません。設定先をお確かめください"
+                else "設定を中断しました。ここから再開できます"
+            _snackbarMessages.tryEmit(SnackbarEvent(message))
+        }
+    }
+
+    private fun confirmWallpaper() {
+        viewModelScope.launch {
+            try {
+                repository.confirmWallpaper()
+            } catch (_: IOException) {
+                _snackbarMessages.tryEmit(SnackbarEvent("壁紙の設定状態を保存できませんでした"))
+                return@launch
+            }
+            if (_route.value !is ScreenRoute.Preview) {
+                _snackbarMessages.tryEmit(SnackbarEvent("ロック画面に設定しました"))
+            }
         }
     }
 
@@ -282,12 +285,16 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         _snackbarMessages.tryEmit(SnackbarEvent("壁紙の設定画面を開けませんでした"))
     }
 
-    fun openHome() {
+    fun openHome() = navigateTo(ScreenRoute.Home)
+
+    private fun navigateTo(destination: ScreenRoute) {
+        val leavingEditor = _route.value == ScreenRoute.Editor
+        editorOrigin = null
         editorSession++
         inspectorStart = null
-        _route.value = ScreenRoute.Home
+        _route.value = destination
         refreshWallpaperStatus()
-        collectUnusedImages()
+        if (leavingEditor) collectUnusedImages()
     }
 
     fun openSettingsInfo() {
@@ -298,44 +305,14 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         _route.value = ScreenRoute.Todo
     }
 
-    fun openOnboardingReplay() {
-        _route.value = ScreenRoute.Onboarding
-    }
+    fun preview(design: CanvasDesign) = navigateTo(ScreenRoute.Preview(design))
 
-    fun completeOnboardingToWallpaper(goal: OnboardingGoal, onReady: () -> Unit) {
-        _onboardingGoal.value = goal
-        viewModelScope.launch {
-            repository.saveOnboardingCompleted(
-                version = CURRENT_ONBOARDING_VERSION,
-                goalKey = goal.storageKey,
-                firstSuccessAchieved = false,
-            )
-            val allDesigns = repository.designsFlow.first()
-            val recommended = allDesigns.firstOrNull { it.id == goal.recommendedPresetId }
-                ?: allDesigns.firstOrNull()
-                ?: PresetDesigns.defaultDesign()
-            repository.setActiveDesign(recommended.id)
-            openHome()
-            onReady()
-        }
-    }
+    private var editorOrigin: ScreenRoute.Preview? = null
 
-    fun completeOnboardingLater(goal: OnboardingGoal, isSkip: Boolean) {
-        _onboardingGoal.value = goal
-        viewModelScope.launch {
-            repository.saveOnboardingCompleted(
-                version = CURRENT_ONBOARDING_VERSION,
-                goalKey = goal.storageKey,
-                firstSuccessAchieved = false,
-            )
-            openHome()
-            if (!isSkip) {
-                _snackbarMessages.tryEmit(SnackbarEvent("あとで、エディターからいつでも試せます"))
-            }
-        }
-    }
+    fun leaveEditor() = navigateTo(editorOrigin ?: ScreenRoute.Home)
 
     fun openEditor(design: CanvasDesign) {
+        editorOrigin = _route.value as? ScreenRoute.Preview
         editorSession++
         inspectorStart = null
         _editorState.value = EditorUiState(
@@ -395,23 +372,21 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun applyDesign(designId: String) {
-        viewModelScope.launch {
-            repository.setActiveDesign(designId)
-            val active = WallpaperLauncher.isLockCanvasActive(getApplication())
-            _isWallpaperActive.value = active
-            if (active) {
-                _snackbarMessages.tryEmit(SnackbarEvent("ロック画面のデザインを切り替えました"))
-            } else {
-                _snackbarMessages.tryEmit(
-                    SnackbarEvent(
-                        message = "デザインを選択しました",
-                        actionLabel = "壁紙に設定",
-                        openWallpaperPickerOnAction = true,
-                    ),
-                )
+    fun applyPreview(design: CanvasDesign, launch: () -> Unit) {
+        if (_route.value != ScreenRoute.Preview(design)) return
+        saveOnce {
+            if (!repository.selectWallpaper(design.id)) {
+                openHome()
+                _snackbarMessages.tryEmit(SnackbarEvent("デザインが見つかりません。選び直してください"))
+                return@saveOnce
             }
+            if (_route.value == ScreenRoute.Preview(design)) finishApply(launch)
         }
+    }
+
+    private fun finishApply(launch: () -> Unit) {
+        refreshWallpaperStatus()
+        if (_isWallpaperActive.value) confirmWallpaper() else launch()
     }
 
     fun duplicateSavedDesign(designId: String) {
@@ -501,39 +476,36 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun saveCurrentDesign(exitEditor: Boolean = false) {
-        persistCurrentDesign(activate = false) {
-            _snackbarMessages.tryEmit(SnackbarEvent("保存しました"))
-            if (exitEditor) openHome()
-        }
-    }
-
-    fun applyCurrentDesign(onNeedsPicker: () -> Unit) {
-        persistCurrentDesign(activate = true) {
-            refreshWallpaperStatus()
-            if (_isWallpaperActive.value) {
-                _snackbarMessages.tryEmit(SnackbarEvent("保存してロック画面へ反映しました"))
-            } else {
-                onNeedsPicker()
-            }
-        }
-    }
-
-    private fun persistCurrentDesign(activate: Boolean, onSaved: () -> Unit) {
-        finishInspectorEdit()
-        val current = _editorState.value.design
-        val session = editorSession
+    private fun saveOnce(block: suspend () -> Unit) {
+        if (!_saving.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                repository.saveDesign(current, activate)
+                block()
             } catch (_: IOException) {
-                _snackbarMessages.tryEmit(SnackbarEvent("デザインを保存できませんでした"))
-                return@launch
+                _snackbarMessages.tryEmit(SnackbarEvent("保存できませんでした。もう一度お試しください"))
+            } finally {
+                _saving.value = false
             }
-            if (session != editorSession || _editorState.value.design != current) return@launch
+        }
+    }
+
+    fun saveCurrentDesign(launchPicker: (() -> Unit)? = null) {
+        finishInspectorEdit()
+        val state = _editorState.value
+        val session = editorSession
+        saveOnce {
+            refreshWallpaperStatus()
+            val target = state.saveTarget(
+                activeId = activeDesignId.value,
+                wallpaperInUse = _isWallpaperActive.value || _homeActive.value,
+                apply = launchPicker != null,
+            )
+            val saved = repository.saveDesign(target, activate = launchPicker != null, draftId = state.design.id)
+            if (session != editorSession || _editorState.value.design != state.design) return@saveOnce
             _editorState.update { it.copy(hasUnsavedChanges = false) }
-            collectUnusedImages()
-            onSaved()
+            preview(saved)
+            if (launchPicker != null) finishApply(launchPicker)
+            else _snackbarMessages.tryEmit(SnackbarEvent("「${saved.name}」を保存しました"))
         }
     }
 

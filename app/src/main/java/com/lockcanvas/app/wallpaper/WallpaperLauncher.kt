@@ -44,6 +44,13 @@ object WallpaperLauncher {
         false
     }
 
+    fun isHomeActive(context: Context): Boolean = try {
+        WallpaperManager.getInstance(context).wallpaperInfo?.component ==
+            ComponentName(context, LockCanvasWallpaperService::class.java)
+    } catch (_: SecurityException) {
+        false
+    }
+
     fun isLockCanvasActive(context: Context): Boolean = try {
         val manager = WallpaperManager.getInstance(context)
         val target = ComponentName(context, LockCanvasWallpaperService::class.java)

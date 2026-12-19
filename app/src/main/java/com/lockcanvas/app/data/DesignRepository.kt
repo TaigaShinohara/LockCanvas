@@ -8,7 +8,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lockcanvas.app.model.CanvasDesign
@@ -250,9 +249,8 @@ private object PresetCatalogMigration : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
-class DesignRepository(context: Context) {
-
-    private val dataStore: DataStore<Preferences> = context.applicationContext.lockCanvasDataStore
+class DesignRepository internal constructor(private val dataStore: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.applicationContext.lockCanvasDataStore)
 
     private val safePreferencesFlow: Flow<Preferences> = dataStore.data.catch { error ->
         if (error is IOException) {
@@ -262,7 +260,7 @@ class DesignRepository(context: Context) {
         }
     }
 
-    // Every write (the editor's draft, onboarding flags) emits new preferences.
+    // Every write (the editor's draft, wallpaper status) emits new preferences.
     // Decode the designs only when their stored JSON actually changed, and do it
     // off the main thread: the wallpaper engine collects on Main.
     val designsFlow: Flow<List<CanvasDesign>> = safePreferencesFlow
@@ -286,36 +284,12 @@ class DesignRepository(context: Context) {
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
-    val onboardingCompletedVersionFlow: Flow<Int> = safePreferencesFlow
-        .map { prefs -> prefs[ONBOARDING_COMPLETED_VERSION_KEY] ?: 0 }
+    val pendingWallpaperIdFlow = safePreferencesFlow
+        .map { it[PENDING_WALLPAPER_ID] }
         .distinctUntilChanged()
 
-    val onboardingGoalKeyFlow: Flow<String?> = safePreferencesFlow
-        .map { prefs -> prefs[ONBOARDING_GOAL_KEY] }
-        .distinctUntilChanged()
-
-    val firstSuccessAchievedFlow: Flow<Boolean> = safePreferencesFlow
-        .map { prefs -> prefs[FIRST_SUCCESS_ACHIEVED_KEY] ?: false }
-        .distinctUntilChanged()
-
-    suspend fun saveOnboardingCompleted(
-        version: Int,
-        goalKey: String,
-        firstSuccessAchieved: Boolean,
-    ) {
-        dataStore.edit { prefs ->
-            prefs[ONBOARDING_COMPLETED_VERSION_KEY] = version
-            prefs[ONBOARDING_GOAL_KEY] = goalKey
-            if (firstSuccessAchieved) {
-                prefs[FIRST_SUCCESS_ACHIEVED_KEY] = true
-            }
-        }
-    }
-
-    suspend fun markFirstSuccessAchieved() {
-        dataStore.edit { prefs ->
-            prefs[FIRST_SUCCESS_ACHIEVED_KEY] = true
-        }
+    suspend fun confirmWallpaper() {
+        dataStore.edit { it.remove(PENDING_WALLPAPER_ID) }
     }
 
     suspend fun readDraft(): CanvasDesign? = safePreferencesFlow.first()[DRAFT_JSON_KEY]?.let {
@@ -349,7 +323,11 @@ class DesignRepository(context: Context) {
         return (readable + unreadableRaw.flatMap(::imageUrisIn)).toSet()
     }
 
-    suspend fun saveDesign(design: CanvasDesign, activate: Boolean = false) {
+    suspend fun saveDesign(
+        design: CanvasDesign,
+        activate: Boolean = false,
+        draftId: String? = null,
+    ): CanvasDesign {
         val stamped = design.copy(updatedAtEpochMs = System.currentTimeMillis())
         dataStore.edit { prefs ->
             val current = decodeDesigns(prefs[DESIGNS_JSON_KEY]).toMutableList()
@@ -362,14 +340,16 @@ class DesignRepository(context: Context) {
             prefs.writeDesigns(current)
             if (activate) {
                 prefs[ACTIVE_DESIGN_ID_KEY] = stamped.id
+                prefs[PENDING_WALLPAPER_ID] = stamped.id
             } else if (prefs[ACTIVE_DESIGN_ID_KEY].isNullOrBlank()) {
                 prefs[ACTIVE_DESIGN_ID_KEY] = PresetDesigns.defaultDesign().id
             }
             val draft = prefs[DRAFT_JSON_KEY]?.let {
                 runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(it) }.getOrNull()
             }
-            if (draft == design) prefs.remove(DRAFT_JSON_KEY)
+            if (draft == design || (draftId != null && draft?.id == draftId)) prefs.remove(DRAFT_JSON_KEY)
         }
+        return stamped
     }
 
     suspend fun deleteDesign(id: String) {
@@ -378,6 +358,7 @@ class DesignRepository(context: Context) {
             val updated = current.filterNot { it.id == id }
             val nonEmpty = updated.ifEmpty { listOf(PresetDesigns.defaultDesign()) }
             prefs.writeDesigns(nonEmpty)
+            if (prefs[PENDING_WALLPAPER_ID] == id) prefs.remove(PENDING_WALLPAPER_ID)
             val activeId = prefs[ACTIVE_DESIGN_ID_KEY]
             if (activeId == id || nonEmpty.none { it.id == activeId }) {
                 prefs[ACTIVE_DESIGN_ID_KEY] = nonEmpty.first().id
@@ -385,15 +366,17 @@ class DesignRepository(context: Context) {
         }
     }
 
-    suspend fun setActiveDesign(id: String) {
+    suspend fun selectWallpaper(id: String): Boolean {
+        var found = false
         dataStore.edit { prefs ->
-            val current = decodeDesigns(prefs[DESIGNS_JSON_KEY])
-            if (prefs[DESIGNS_JSON_KEY] == null) {
-                prefs.writeDesigns(current)
-            }
-            val resolvedId = if (current.any { it.id == id }) id else current.first().id
-            prefs[ACTIVE_DESIGN_ID_KEY] = resolvedId
+            val designs = decodeDesigns(prefs[DESIGNS_JSON_KEY])
+            if (designs.none { it.id == id }) return@edit
+            if (prefs[DESIGNS_JSON_KEY] == null) prefs.writeDesigns(designs)
+            prefs[ACTIVE_DESIGN_ID_KEY] = id
+            prefs[PENDING_WALLPAPER_ID] = id
+            found = true
         }
+        return found
     }
 
     suspend fun duplicateDesign(id: String): CanvasDesign? {
@@ -419,6 +402,7 @@ class DesignRepository(context: Context) {
         dataStore.edit { prefs ->
             prefs[DESIGNS_JSON_KEY] = LockCanvasJson.encodeToString(presets)
             prefs[ACTIVE_DESIGN_ID_KEY] = presets.first().id
+            prefs.remove(PENDING_WALLPAPER_ID)
             prefs.remove(DRAFT_JSON_KEY)
             // An explicit reset is the one place preserved data is discarded.
             prefs.asMap().keys.filter { it.name.startsWith(BACKUP_KEY_PREFIX) }
@@ -431,9 +415,7 @@ class DesignRepository(context: Context) {
 
     companion object {
         private val ACTIVE_DESIGN_ID_KEY = stringPreferencesKey("active_design_id")
-        private val ONBOARDING_COMPLETED_VERSION_KEY = intPreferencesKey("onboarding_completed_version")
-        private val ONBOARDING_GOAL_KEY = stringPreferencesKey("onboarding_goal_key")
-        private val FIRST_SUCCESS_ACHIEVED_KEY = booleanPreferencesKey("first_success_achieved")
+        private val PENDING_WALLPAPER_ID = stringPreferencesKey("pending_wallpaper_id")
 
         @Volatile
         private var instance: DesignRepository? = null

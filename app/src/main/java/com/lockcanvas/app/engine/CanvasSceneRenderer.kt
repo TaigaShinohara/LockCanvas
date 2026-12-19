@@ -16,7 +16,6 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
-import java.util.Locale
 import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.model.AnalogClockElement
 import com.lockcanvas.app.model.BackgroundMode
@@ -934,12 +933,11 @@ class CanvasSceneRenderer(
         canvas.drawLine(0f, topUnsafeBottom, width.toFloat(), topUnsafeBottom, guideLinePaint)
         canvas.drawLine(0f, bottomUnsafeTop, width.toFloat(), bottomUnsafeTop, guideLinePaint)
 
-        val isJapanese = Locale.getDefault().language == Locale.JAPANESE.language
-        val topLabel = if (isJapanese) "OS 時計・通知エリア" else "OS Lock Clock Area"
-        val bottomLabel = if (isJapanese) "指紋認証・ショートカット" else "Fingerprint & Shortcuts"
-        guideTextPaint.textSize = 11f * unitScale
+        val topLabel = "時計・通知の目安"
+        val bottomLabel = "指紋認証などの目安"
+        guideTextPaint.textSize = 14f * unitScale
         canvas.drawText(topLabel, width / 2f, topUnsafeBottom - 10f * unitScale, guideTextPaint)
-        canvas.drawText(bottomLabel, width / 2f, bottomUnsafeTop + 18f * unitScale, guideTextPaint)
+        canvas.drawText(bottomLabel, width / 2f, height - 14f * unitScale, guideTextPaint)
     }
 
     private fun measureElementLocalBounds(
