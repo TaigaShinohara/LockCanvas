@@ -39,6 +39,7 @@ data class SnapResult(
 data class EditorUiState(
     val design: CanvasDesign = PresetDesigns.defaultDesign(),
     val selectedElementId: String? = null,
+    val isNew: Boolean = false,
     val showSafeAreaGuides: Boolean = true,
     val activeTab: EditorToolTab? = null,
     val undoStack: List<CanvasDesign> = emptyList(),
@@ -218,6 +219,8 @@ object EditorReducer {
                 elements = listOf(background) + others,
                 // A freshly chosen photo is shown untinted.
                 tintBackgroundImage = false,
+                backgroundMode = com.lockcanvas.app.model.BackgroundMode.STATIC,
+                backgroundDim = 0f,
             ),
             selectedElementId = background.id,
         )
@@ -374,4 +377,18 @@ fun CanvasElement.isFullBackground(): Boolean =
 internal fun EditorUiState.saveTarget(activeId: String, wallpaperInUse: Boolean, apply: Boolean): CanvasDesign {
     if (apply || !hasUnsavedChanges || !wallpaperInUse || design.id != activeId) return design
     return design.copy(id = "design_${UUID.randomUUID()}", name = "${design.name}（コピー）")
+}
+
+// Start near the middle, leaving room for the system clock and bottom controls.
+internal fun CanvasDesign.newTextY(): Float {
+    val occupied = elements.filter { it.visible && !it.isFullBackground() }
+    val positions = listOf(.52f, .62f, .42f, .72f, .34f, .80f)
+    fun clearance(y: Float) = occupied.minOfOrNull { abs(it.yFraction - y) } ?: 1f
+    return positions.firstOrNull { clearance(it) >= .075f } ?: positions.maxBy(::clearance)
+}
+
+internal fun emptyDesign(designs: List<CanvasDesign>): CanvasDesign {
+    val names = designs.mapTo(mutableSetOf()) { it.name }
+    val number = generateSequence(1) { it + 1 }.first { "マイデザイン $it" !in names }
+    return CanvasDesign(id = "design_${UUID.randomUUID()}", name = "マイデザイン $number")
 }

@@ -16,6 +16,8 @@ object PresetDesigns {
     /** The default design stays first; the showcase templates follow it. */
     fun all(): List<CanvasDesign> = listOf(minimalClockAndBattery()) + ShowcasePresets.all() + classics()
 
+    val ids: Set<String> by lazy { all().mapTo(mutableSetOf()) { it.id } }
+
     private fun classics(): List<CanvasDesign> = listOf(
         monoType(),
         sunsetGradient(),

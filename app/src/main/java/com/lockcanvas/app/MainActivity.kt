@@ -50,6 +50,7 @@ fun LockCanvasApp(
     viewModel: LockCanvasViewModel = viewModel(),
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
+    val restorableIds by viewModel.restorableIds.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
     val saving by viewModel.saving.collectAsStateWithLifecycle()
     val homeActive by viewModel.homeActive.collectAsStateWithLifecycle()
@@ -113,12 +114,14 @@ fun LockCanvasApp(
         viewModel.refreshWallpaperStatus()
     }
 
-    if (!ready) return
+    if (!ready || designs.isEmpty()) return
 
     when (val screen = route) {
         ScreenRoute.Home, is ScreenRoute.Preview -> HomeScreen(
             preview = (screen as? ScreenRoute.Preview)?.design,
             onPreview = viewModel::preview,
+            restorableIds = restorableIds,
+            onRestore = viewModel::restorePrevious,
             onBack = viewModel::openHome,
             onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },
             homeActive = homeActive,
@@ -152,6 +155,7 @@ fun LockCanvasApp(
             onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker) },
             saving = saving,
             homeActive = homeActive,
+            lockActive = isWallpaperActive,
             saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
                 editorState.design.id == activeDesignId,
             onBack = viewModel::leaveEditor,
@@ -167,7 +171,8 @@ fun LockCanvasApp(
                 viewModel.transformElementGesture(id, dx, dy, zoom, rot)
             },
             onEndGesture = { viewModel.endGestureTransform() },
-            onAddText = { viewModel.addTextElement() },
+            onAddText = viewModel::addTextElement,
+            onInspect = viewModel::inspectElement,
             onAddDynamicClock = { viewModel.addDynamicClockElement() },
             onAddBatteryBadge = { viewModel.addBatteryBadgeElement() },
             onAddBatteryGauge = { style -> viewModel.addBatteryGaugeElement(style) },

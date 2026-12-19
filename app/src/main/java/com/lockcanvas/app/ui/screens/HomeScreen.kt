@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.lockcanvas.app.model.PresetDesigns
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +94,8 @@ fun HomeScreen(
     snackbarHostState: SnackbarHostState,
     preview: CanvasDesign?,
     onPreview: (CanvasDesign) -> Unit,
+    restorableIds: Set<String>,
+    onRestore: (String) -> Unit,
     onBack: () -> Unit,
     onUse: (CanvasDesign) -> Unit,
     homeActive: Boolean,
@@ -137,10 +142,36 @@ fun HomeScreen(
 
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    val featuredId = if (isWallpaperActive) activeDesignId else pendingId
-    val gallery = remember(designs, featuredId) { designs.sortedByDescending { it.id == featuredId } }
+    val inUse = activeDesignId.takeIf { isWallpaperActive || homeActive }
+    val sections = remember(designs, inUse) {
+        val remaining = designs.filterNot { it.id == inUse }
+        listOf(
+            "使用中" to designs.filter { it.id == inUse },
+            "マイデザイン" to remaining.filterNot { it.id in PresetDesigns.ids }.sortedByDescending { it.updatedAtEpochMs },
+            "テンプレート" to remaining.filter { it.id in PresetDesigns.ids },
+        ).filter { it.second.isNotEmpty() }
+    }
+    var restoreTarget by remember { mutableStateOf<CanvasDesign?>(null) }
+    restoreTarget?.let { target ->
+        val effect = if (target.id == inUse) {
+            if (homeActive && isWallpaperActive) "ホームとロック画面も変わります。"
+            else if (homeActive) "ホーム画面も変わります。" else "ロック画面も変わります。"
+        } else ""
+        AlertDialog(
+            onDismissRequest = { restoreTarget = null },
+            title = { Text("前の保存内容に戻しますか？") },
+            text = { Text("「${target.name}」をひとつ前の保存内容に戻します。$effect\nもう一度同じ操作で、今の内容に戻せます。") },
+            confirmButton = {
+                TextButton(onClick = { restoreTarget = null; onRestore(target.id) }, enabled = !saving) {
+                    Text("前の保存内容に戻す")
+                }
+            },
+            dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("キャンセル") } },
+        )
+    }
     if (preview != null) {
         BackHandler { if (!saving) onBack() }
+        var showClock by rememberSaveable(preview.id) { mutableStateOf(true) }
         val applied = isWallpaperActive && preview.id == activeDesignId
         val retry = !isWallpaperActive && preview.id == pendingId
         Scaffold(
@@ -154,6 +185,11 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
+                    actions = {
+                        if (preview.id in restorableIds) {
+                            TextButton(onClick = { restoreTarget = preview }, enabled = !saving) { Text("前の保存に戻す") }
+                        }
+                    },
                     navigationIcon = {
                         IconButton(onClick = onBack, enabled = !saving) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "一覧に戻る")
@@ -165,7 +201,10 @@ fun HomeScreen(
             WallpaperLayout(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 artwork = {
-                    Canvas(Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(RoundedCornerShape(24.dp))) {
+                    Canvas(
+                        Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(RoundedCornerShape(24.dp))
+                            .lockScreenExample(showClock, snapshot.timeText),
+                    ) {
                         drawIntoCanvas { canvas ->
                             thumbnailRenderer.drawScene(
                                 canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
@@ -178,15 +217,11 @@ fun HomeScreen(
                     SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
                 },
             ) {
-                val hint = when {
-                    applied -> "ロック画面に設定済み"
-                    homeActive -> "ホーム画面の壁紙も同時に変わります"
-                    isWallpaperActive -> "今のロック画面から切り替わります"
-                    else -> "次の画面でロック画面を含む設定先を選びます"
-                }
+                ClockExampleToggle(showClock) { showClock = !showClock }
                 Text(
-                    hint, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    if (applied) "ロック画面に設定済み" else wallpaperHint(homeActive, isWallpaperActive),
+                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 )
                 Button(
                     onClick = { if (applied) onBack() else onUse(preview) },
@@ -264,25 +299,37 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(gallery, key = { it.id }) { design ->
-                val isActive = design.id == featuredId
-                DesignThumbnailCard(
-                    design = design,
-                    snapshot = snapshot,
-                    chargingAnimationEnabled = chargingAnimationEnabled,
-                    isActive = isActive,
-                    isWallpaperActive = isWallpaperActive,
-                    renderer = thumbnailRenderer,
-                    timeProvider = { clock.floatValue },
-                    onClick = { onPreview(design) },
-                    onDuplicate = { onDuplicateDesign(design.id) },
-                    onExport = { onExportDesign(design) },
-                    onDelete = { pendingDeleteDesign = design },
-                )
-            }
-
-            item(key = "create_new_design_card") {
-                CreateDesignCard(onClick = onCreateNewClick)
+            sections.forEach { (label, group) ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(label, style = MaterialTheme.typography.titleMedium)
+                }
+                items(group, key = { it.id }) { design ->
+                    val isActive = design.id == inUse
+                    DesignThumbnailCard(
+                        design = design,
+                        snapshot = snapshot,
+                        chargingAnimationEnabled = chargingAnimationEnabled,
+                        isActive = isActive,
+                        badge = when {
+                            isActive && isWallpaperActive -> "設定済み"
+                            design.id == pendingId -> "設定を再開"
+                            isActive -> "ホームで使用中"
+                            else -> null
+                        },
+                        onRestore = if (design.id in restorableIds) ({ restoreTarget = design }) else null,
+                        renderer = thumbnailRenderer,
+                        timeProvider = { clock.floatValue },
+                        onClick = { onPreview(design) },
+                        onDuplicate = { onDuplicateDesign(design.id) },
+                        onExport = { onExportDesign(design) },
+                        onDelete = { pendingDeleteDesign = design },
+                    )
+                }
+                if (label == "マイデザイン" || (label == "テンプレート" && sections.none { it.first == "マイデザイン" })) {
+                    item(key = "create_new_design_card") {
+                        CreateDesignCard(onClick = onCreateNewClick)
+                    }
+                }
             }
         }
     }
@@ -317,7 +364,8 @@ private fun DesignThumbnailCard(
     snapshot: DynamicDataSnapshot,
     chargingAnimationEnabled: Boolean,
     isActive: Boolean,
-    isWallpaperActive: Boolean,
+    badge: String?,
+    onRestore: (() -> Unit)?,
     renderer: CanvasSceneRenderer,
     timeProvider: () -> Float,
     onClick: () -> Unit,
@@ -369,7 +417,7 @@ private fun DesignThumbnailCard(
                     }
                 }
 
-                if (isActive) {
+                if (badge != null) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -378,7 +426,7 @@ private fun DesignThumbnailCard(
                         color = MaterialTheme.colorScheme.primary,
                     ) {
                         Text(
-                            text = if (isWallpaperActive) "設定済み" else "設定を再開",
+                            text = badge,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -449,6 +497,12 @@ private fun DesignThumbnailCard(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                     ) {
+                        if (onRestore != null) {
+                            DropdownMenuItem(
+                                text = { Text("前の保存内容に戻す") },
+                                onClick = { menuExpanded = false; onRestore() },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("書き出し") },
                             leadingIcon = {
@@ -469,22 +523,24 @@ private fun DesignThumbnailCard(
                                 onDuplicate()
                             },
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text("削除", color = MaterialTheme.colorScheme.error)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            },
-                        )
+                        if (design.id !in PresetDesigns.ids && !isActive) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text("削除", color = MaterialTheme.colorScheme.error)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                },
+                            )
+                        }
                     }
                 }
             }
