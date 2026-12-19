@@ -110,6 +110,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.lockcanvas.app.model.PresetDesigns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -182,17 +186,19 @@ fun EditorScreen(
     onSave: () -> Unit,
     saving: Boolean,
     homeActive: Boolean,
+    lockActive: Boolean,
     saveAsCopy: Boolean,
     onRenameDesign: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleSafeAreaGuides: () -> Unit,
     onSelectElement: (String?) -> Unit,
+    onInspect: (String?) -> Unit,
     onSelectToolTab: (EditorToolTab?) -> Unit,
     onBeginGesture: () -> Unit,
     onTransformGesture: (String, Float, Float, Float, Float) -> Unit,
     onEndGesture: () -> Unit,
-    onAddText: () -> Unit,
+    onAddText: (String) -> Unit,
     onAddDynamicClock: () -> Unit,
     onAddBatteryBadge: () -> Unit,
     onAddBatteryGauge: (BatteryGaugeStyle) -> Unit,
@@ -335,13 +341,25 @@ fun EditorScreen(
         pendingImageAsBackground = false
     }
 
+    val pickBackground: () -> Unit = {
+        onFinishInspectorEdit()
+        pendingReplaceImageElementId = null
+        pendingImageAsBackground = true
+        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    var showClock by rememberSaveable { mutableStateOf(true) }
+    var addingText by rememberSaveable { mutableStateOf(false) }
     var moreExpanded by remember { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val availableWidth = configuration.screenWidthDp / LocalDensity.current.fontScale
     val compact = availableWidth < 360
     val shortAction = compact || (configuration.screenWidthDp > configuration.screenHeightDp && availableWidth < 570)
     val panelHeight = (configuration.screenHeightDp * 0.44f).dp.coerceIn(140.dp, 300.dp)
-    val saveLabel = if (saveAsCopy) "コピーを保存" else "保存だけ"
+    val saveLabel = when {
+        state.design.id in PresetDesigns.ids -> "新しく保存"
+        saveAsCopy -> "コピーを保存"
+        else -> "保存だけ"
+    }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
@@ -380,27 +398,36 @@ fun EditorScreen(
                             .clickable { showRenameDialog = true }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = state.design.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "名前を変更",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        if (availableWidth < 300 && !previewMode) {
+                            Text("名前", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = state.design.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "名前を変更",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         if (!compact) {
                             Text(
-                                text = if (state.hasUnsavedChanges) "未保存の変更あり" else "保存済み",
+                                text = when {
+                                    state.hasUnsavedChanges -> "未保存の変更あり"
+                                    state.isNew -> "新規"
+                                    state.design.id in PresetDesigns.ids -> "テンプレート"
+                                    else -> "保存済み"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -408,12 +435,11 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    if (!previewMode && (!compact || state.canUndo)) {
+                    if (!previewMode) {
                         IconButton(onClick = onUndo, enabled = state.canUndo) {
                             Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す")
                         }
-                    }
-                    if (!previewMode && (!compact || state.canRedo)) {
+
                         IconButton(onClick = onRedo, enabled = state.canRedo) {
                             Icon(Icons.AutoMirrored.Rounded.Redo, "やり直す")
                         }
@@ -451,6 +477,8 @@ fun EditorScreen(
                     interactionProvider = interactionProvider,
                     liveSeconds = !state.simulatorEnabled,
                     previewMode = previewMode,
+                    showClock = showClock,
+                    onInspect = onInspect,
                     onPreviewTouch = addPreviewTouch,
                     showChargingAnimation = showChargingAnimation,
                     renderer = renderer,
@@ -481,11 +509,13 @@ fun EditorScreen(
             },
         ) {
             if (state.activeTab == null) {
+                if (previewMode) ClockExampleToggle(showClock) { showClock = it }
                 val hint = when {
                     previewMode -> "時計の位置やタッチの反応は端末によって異なります"
-                    state.selectedElement != null -> "指で移動・2本指で大きさや向きを変更"
-                    state.showSafeAreaGuides -> "色の帯は時計や通知の目安です。指でパーツを移動"
-                    else -> "パーツは指で動かせます"
+                    state.design.elements.isEmpty() -> "写真や文字を追加してみましょう"
+                    state.selectedElement != null -> "指で移動・タップで編集・2本指で拡大縮小"
+                    state.showSafeAreaGuides -> "タップで編集・指で移動。帯は時計と通知の目安です"
+                    else -> "タップで編集・指で移動"
                 }
                 Text(
                     text = hint,
@@ -494,9 +524,12 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                if (homeActive) {
-                    Text("設定するとホーム画面も変わります", style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                if (homeActive || !lockActive) {
+                    Text(
+                        wallpaperHint(homeActive, lockActive), style = MaterialTheme.typography.bodySmall,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -524,129 +557,114 @@ fun EditorScreen(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                state.activeTab?.let { tab ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = panelHeight),
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            IconButton(
-                                onClick = { onSelectToolTab(null) },
-                                modifier = Modifier.size(48.dp),
+                val tab = state.activeTab ?: return@AnimatedVisibility
+                key(tab, state.selectedElementId.takeIf { tab == EditorToolTab.EDIT }) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = panelHeight),
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "パネルを閉じる",
-                                    modifier = Modifier.size(20.dp),
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
+                                TextButton(onClick = { onSelectToolTab(null) }) { Text("完了") }
                             }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            when (tab) {
-                                EditorToolTab.ADD -> AddElementPanel(
-                                    onAddText = onAddText,
-                                    onAddDynamicClock = onAddDynamicClock,
-                                    onAddBatteryBadge = onAddBatteryBadge,
-                                    onAddBatteryGauge = onAddBatteryGauge,
-                                    onAddShape = onAddShape,
-                                    onAddAnalogClock = onAddAnalogClock,
-                                    onAddProgressRing = onAddProgressRing,
-                                    onAddInfoText = onAddInfoText,
-                                    optionalFeatures = optionalFeatures,
-                                    onPickBackground = {
-                                        pendingReplaceImageElementId = null
-                                        pendingImageAsBackground = true
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(
-                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                            ),
-                                        )
-                                    },
-                                    onPickImage = {
-                                        pendingReplaceImageElementId = null
-                                        pendingImageAsBackground = false
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(
-                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                            ),
-                                        )
-                                    },
-                                )
-                                EditorToolTab.EDIT -> ElementInspectorPanel(
-                                    element = state.selectedElement,
-                                    onUpdateElement = onUpdateElement,
-                                    onFinishInspectorEdit = onFinishInspectorEdit,
-                                    onReplaceImage = { elementId ->
-                                        pendingReplaceImageElementId = elementId
-                                        pendingImageAsBackground = false
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(
-                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                            ),
-                                        )
-                                    },
-                                    onUseAsBackground = onUseAsBackground,
-                                    optionalFeatures = optionalFeatures,
-                                    onReplayEntrance = replayEntrance,
-                                    onPreviewTap = previewTap,
-                                    onBringForward = onBringForward,
-                                    onSendBackward = onSendBackward,
-                                    onDuplicate = onDuplicateElement,
-                                    onDelete = onDeleteElement,
-                                )
-                                EditorToolTab.BACKGROUND -> BackgroundAnimationPanel(
-                                    state = state,
-                                    onUpdateBackground = onUpdateBackground,
-                                    onUpdateDesign = onUpdateDesign,
-                                    onFinishEdit = onFinishInspectorEdit,
-                                    onPreviewTouch = { addPreviewTouch(0.5f, 0.5f, null) },
-                                )
-                                EditorToolTab.RULES -> ConditionalRulesPanel(
-                                    state = state,
-                                    matchedRuleIds = matchedRuleIds,
-                                    onSetSimulatorEnabled = onSetSimulatorEnabled,
-                                    onUpdateSimulatorValues = onUpdateSimulatorValues,
-                                    onToggleRule = onToggleRule,
-                                    onDeleteRule = onDeleteRule,
-                                    onOpenAddRule = { showAddRuleDialog = true },
-                                )
-                                EditorToolTab.LAYERS -> LayersPanel(
-                                    elements = state.design.elements,
-                                    selectedElementId = state.selectedElementId,
-                                    onSelect = onSelectElement,
-                                    onToggleVisibility = onToggleVisibility,
-                                    onBringForward = onBringForward,
-                                    onSendBackward = onSendBackward,
-                                    onDelete = onDeleteElement,
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                when (tab) {
+                                    EditorToolTab.ADD -> AddElementPanel(
+                                        onAddText = { addingText = true },
+                                        onAddDynamicClock = onAddDynamicClock,
+                                        onAddBatteryBadge = onAddBatteryBadge,
+                                        onAddBatteryGauge = onAddBatteryGauge,
+                                        onAddShape = onAddShape,
+                                        onAddAnalogClock = onAddAnalogClock,
+                                        onAddProgressRing = onAddProgressRing,
+                                        onAddInfoText = onAddInfoText,
+                                        optionalFeatures = optionalFeatures,
+                                        onPickBackground = pickBackground,
+                                        onPickImage = {
+                                            pendingReplaceImageElementId = null
+                                            pendingImageAsBackground = false
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(
+                                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    EditorToolTab.EDIT -> ElementInspectorPanel(
+                                        element = state.selectedElement,
+                                        onUpdateElement = onUpdateElement,
+                                        onFinishInspectorEdit = onFinishInspectorEdit,
+                                        onReplaceImage = { elementId ->
+                                            pendingReplaceImageElementId = elementId
+                                            pendingImageAsBackground = false
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(
+                                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                                ),
+                                            )
+                                        },
+                                        onUseAsBackground = onUseAsBackground,
+                                        optionalFeatures = optionalFeatures,
+                                        onReplayEntrance = replayEntrance,
+                                        onPreviewTap = previewTap,
+                                        onBringForward = onBringForward,
+                                        onSendBackward = onSendBackward,
+                                        onDuplicate = onDuplicateElement,
+                                        onDelete = onDeleteElement,
+                                    )
+                                    EditorToolTab.BACKGROUND -> BackgroundAnimationPanel(
+                                        onPickBackground = pickBackground,
+                                        state = state,
+                                        onUpdateBackground = onUpdateBackground,
+                                        onUpdateDesign = onUpdateDesign,
+                                        onFinishEdit = onFinishInspectorEdit,
+                                        onPreviewTouch = { addPreviewTouch(0.5f, 0.5f, null) },
+                                    )
+                                    EditorToolTab.RULES -> ConditionalRulesPanel(
+                                        state = state,
+                                        matchedRuleIds = matchedRuleIds,
+                                        onSetSimulatorEnabled = onSetSimulatorEnabled,
+                                        onUpdateSimulatorValues = onUpdateSimulatorValues,
+                                        onToggleRule = onToggleRule,
+                                        onDeleteRule = onDeleteRule,
+                                        onOpenAddRule = { showAddRuleDialog = true },
+                                    )
+                                    EditorToolTab.LAYERS -> LayersPanel(
+                                        elements = state.design.elements,
+                                        selectedElementId = state.selectedElementId,
+                                        onSelect = onSelectElement,
+                                        onToggleVisibility = onToggleVisibility,
+                                        onBringForward = onBringForward,
+                                        onSendBackward = onSendBackward,
+                                        onDelete = onDeleteElement,
+                                    )
+                                }
                             }
                         }
                     }
-                }
                 }
             }
 
@@ -657,14 +675,13 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DockTabItem(Icons.Outlined.Image, "写真", false, onClick = pickBackground)
                     DockTabItem(Icons.Outlined.Palette, "背景", state.activeTab == EditorToolTab.BACKGROUND) {
                         onSelectToolTab(EditorToolTab.BACKGROUND)
                     }
-                    DockTabItem(Icons.Outlined.AddBox, "パーツ追加", state.activeTab == EditorToolTab.ADD) {
+                    DockTabItem(Icons.Outlined.TextFields, "文字", false) { addingText = true }
+                    DockTabItem(Icons.Outlined.AddBox, "パーツ", state.activeTab == EditorToolTab.ADD) {
                         onSelectToolTab(EditorToolTab.ADD)
-                    }
-                    DockTabItem(Icons.Outlined.Edit, "見た目", state.activeTab == EditorToolTab.EDIT) {
-                        onSelectToolTab(EditorToolTab.EDIT)
                     }
                     Box {
                         DockTabItem(
@@ -674,6 +691,16 @@ fun EditorScreen(
                             hasIndicator = matchedRuleIds.isNotEmpty() || state.simulatorEnabled,
                         ) { moreExpanded = true }
                         DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                            if (state.selectedElement != null) {
+                                DropdownMenuItem(
+                                    text = { Text("選んだパーツを編集") },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onSelectToolTab(EditorToolTab.EDIT)
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (state.showSafeAreaGuides) "ガイドを隠す" else "ガイドを表示") },
                                 leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
@@ -705,6 +732,34 @@ fun EditorScreen(
                 Spacer(Modifier.navigationBarsPadding())
             }
         }
+    }
+
+    if (addingText) {
+        var input by rememberSaveable { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { addingText = false },
+            title = { Text("文字を追加") },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("好きな言葉を入力") },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    maxLines = 4,
+                )
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            },
+            confirmButton = {
+                TextButton(enabled = input.isNotBlank(), onClick = {
+                    onAddText(input)
+                    addingText = false
+                }) { Text("追加") }
+            },
+            dismissButton = {
+                TextButton(onClick = { addingText = false }) { Text("キャンセル") }
+            },
+        )
     }
 
     if (showRenameDialog) {
@@ -792,10 +847,12 @@ private fun InteractiveCanvasStage(
     interactionProvider: () -> SceneInteraction,
     liveSeconds: Boolean,
     previewMode: Boolean,
+    showClock: Boolean,
     onPreviewTouch: (Float, Float, String?) -> Unit,
     showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
     onSelectElement: (String?) -> Unit,
+    onInspect: (String?) -> Unit,
     onBeginGesture: () -> Unit,
     onTransformGesture: (String, Float, Float, Float, Float) -> Unit,
     onEndGesture: () -> Unit,
@@ -818,6 +875,7 @@ private fun InteractiveCanvasStage(
             Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .lockScreenExample(previewMode && showClock, snapshot.timeText)
                 .onSizeChanged { stageSize = it }
                 .pointerInput(renderer) {
                     awaitEachGesture {
@@ -902,7 +960,7 @@ private fun InteractiveCanvasStage(
                         if (gestureStarted) {
                             onEndGesture()
                         } else {
-                            onSelectElement(hit?.id)
+                            onInspect(hit?.id)
                         }
                     }
                 },
@@ -1029,7 +1087,7 @@ private fun AddElementPanel(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "文字と、自動で変わるパーツ",
+            text = "文字・時計・写真",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1048,6 +1106,10 @@ private fun AddElementPanel(
             QuickAddTile(Icons.Outlined.Wallpaper, "背景に写真", onPickBackground)
         }
 
+        Text(
+            "時計を追加するとスマホの時計と両方表示されます",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text(
             text = "予定と天気",
             style = MaterialTheme.typography.labelMedium,
@@ -1176,6 +1238,50 @@ private fun ElementInspectorPanel(
         return
     }
 
+    if (element is TextElement) {
+        OutlinedTextField(
+            value = element.text,
+            onValueChange = { newText ->
+                onUpdateElement(element.id, true) { el ->
+                    if (el is TextElement) el.copy(text = newText) else el
+                }
+            },
+            label = { Text("文字") },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 3,
+        )
+
+        ColorSwatchRow(
+            label = "文字色",
+            colors = EditorColorSwatches.foregroundColors,
+            selectedArgb = element.colorArgb,
+            onSelect = { argb ->
+                onUpdateElement(element.id, true) { el ->
+                    if (el is TextElement) el.copy(colorArgb = argb) else el
+                }
+            },
+        )
+
+        LabeledSlider(
+            label = "文字サイズ",
+            valueText = "${element.fontSizeSp.roundToInt()}",
+            value = element.fontSizeSp,
+            valueRange = 10f..140f,
+            onValueChangeFinished = onFinishInspectorEdit,
+            onValueChange = { sp ->
+                onUpdateElement(element.id, false) { el ->
+                    if (el is TextElement) el.copy(fontSizeSp = sp) else el
+                }
+            },
+        )
+
+        var detailed by rememberSaveable(element.id) { mutableStateOf(false) }
+        OutlinedButton(onClick = { detailed = !detailed }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (detailed) "詳しい設定を閉じる" else "詳しく設定する")
+        }
+        if (!detailed) return
+    }
+
     // Quick Action Strip
     Row(
         modifier = Modifier
@@ -1215,18 +1321,6 @@ private fun ElementInspectorPanel(
     // Type-specific properties
     when (element) {
         is TextElement -> {
-            OutlinedTextField(
-                value = element.text,
-                onValueChange = { newText ->
-                    onUpdateElement(element.id, true) { el ->
-                        if (el is TextElement) el.copy(text = newText) else el
-                    }
-                },
-                label = { Text("文字（時刻や電池残量も入れられます）") },
-                modifier = Modifier.fillMaxWidth(),
-                maxLines = 3,
-            )
-
             // Dynamic Token Insert Chips (display names in plain words; the token is inserted)
             Text(
                 text = "下のボタンを押すと、ロック画面で自動的に変わる文字を入れられます。上の欄に {battery} のような記号が見えたら、それが自動で置き換わる合図です",
@@ -1298,30 +1392,6 @@ private fun ElementInspectorPanel(
                     },
                 )
             }
-
-            LabeledSlider(
-                label = "文字サイズ",
-                valueText = "${element.fontSizeSp.roundToInt()}sp",
-                value = element.fontSizeSp,
-                valueRange = 10f..140f,
-                onValueChangeFinished = onFinishInspectorEdit,
-                onValueChange = { sp ->
-                    onUpdateElement(element.id, false) { el ->
-                        if (el is TextElement) el.copy(fontSizeSp = sp) else el
-                    }
-                },
-            )
-
-            ColorSwatchRow(
-                label = "文字色",
-                colors = EditorColorSwatches.foregroundColors,
-                selectedArgb = element.colorArgb,
-                onSelect = { argb ->
-                    onUpdateElement(element.id, true) { el ->
-                        if (el is TextElement) el.copy(colorArgb = argb) else el
-                    }
-                },
-            )
 
             Text("書体", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(
@@ -1719,6 +1789,7 @@ private fun ElementInspectorPanel(
 
 @Composable
 private fun BackgroundAnimationPanel(
+    onPickBackground: () -> Unit,
     state: EditorUiState,
     onUpdateBackground: (Long, Long, Boolean, AnimationStyle) -> Unit,
     onUpdateDesign: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
@@ -1726,16 +1797,29 @@ private fun BackgroundAnimationPanel(
     onPreviewTouch: () -> Unit,
 ) {
     val design = state.design
+    OutlinedButton(onClick = onPickBackground, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Outlined.Image, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(if (design.elements.any { it.isFullBackground() }) "背景の写真を変更" else "写真を背景にする")
+    }
+    SkyModeRow(design = design, onUpdateDesign = onUpdateDesign)
+    if (design.backgroundMode != BackgroundMode.TIME_OF_DAY) {
+        BackgroundColors(design, onUpdateBackground)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     SceneFxSection(
         design = design,
         onUpdateDesign = onUpdateDesign,
         onFinishEdit = onFinishEdit,
         onPreviewTouch = onPreviewTouch,
     )
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    PanelSectionLabel("背景")
-    SkyModeRow(design = design, onUpdateDesign = onUpdateDesign)
-    if (design.backgroundMode == BackgroundMode.TIME_OF_DAY) return
+}
+
+@Composable
+private fun BackgroundColors(
+    design: CanvasDesign,
+    onUpdateBackground: (Long, Long, Boolean, AnimationStyle) -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1968,7 +2052,7 @@ private fun LayersPanel(
 ) {
     if (elements.isEmpty()) {
         Text(
-            text = "パーツがありません。「パーツ追加」タブからパーツを追加してください。",
+            text = "パーツがありません。「パーツ」タブからパーツを追加してください。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

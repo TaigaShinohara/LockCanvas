@@ -26,6 +26,7 @@ import com.lockcanvas.app.model.ConditionalRule
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.ImageElement
+import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
@@ -91,6 +92,8 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     val ready = _ready.asStateFlow()
     private val _homeActive = MutableStateFlow(false)
     val homeActive = _homeActive.asStateFlow()
+    val restorableIds = repository.restorableIds
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val pendingWallpaperId = repository.pendingWallpaperIdFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _saving = MutableStateFlow(false)
@@ -149,12 +152,20 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             receiverRegistered = true
         }
         viewModelScope.launch {
-            repository.readDraft()?.let { draft ->
-                openEditor(draft)
-                _editorState.update { it.copy(hasUnsavedChanges = true) }
-            }
-            designs.first { it.isNotEmpty() }
+            val catalog = designs.first { it.isNotEmpty() }
             activeDesignId.first { it.isNotEmpty() }
+            repository.readDraft()?.let { draft ->
+                val saved = catalog.firstOrNull { it.id == draft.id }
+                openEditor(draft, isNew = saved == null)
+                val baseline = saved ?: CanvasDesign(id = draft.id, name = draft.name)
+                editorStart = baseline
+                _editorState.update {
+                    it.copy(
+                        hasUnsavedChanges = draft != baseline,
+                        undoStack = listOf(baseline).filterNot { previous -> previous == draft },
+                    )
+                }
+            }
             _ready.value = true
             combine(_route, _editorState) { route, state ->
                 state.design.takeIf { route == ScreenRoute.Editor && state.hasUnsavedChanges }
@@ -311,12 +322,16 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
 
     fun leaveEditor() = navigateTo(editorOrigin ?: ScreenRoute.Home)
 
-    fun openEditor(design: CanvasDesign) {
+    private var editorStart: CanvasDesign? = null
+
+    fun openEditor(design: CanvasDesign, isNew: Boolean = false) {
+        editorStart = design
         editorOrigin = _route.value as? ScreenRoute.Preview
         editorSession++
         inspectorStart = null
         _editorState.value = EditorUiState(
             design = design,
+            isNew = isNew,
             selectedElementId = null,
             showSafeAreaGuides = true,
             activeTab = null,
@@ -333,42 +348,16 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun createNewDesignAndEdit() {
-        val nextNum = designs.value.size + 1
-        val newDesign = CanvasDesign(
-            id = "design_${UUID.randomUUID().toString().take(8)}",
-            name = "マイデザイン $nextNum",
-            backgroundColorArgb = 0xFF0B1020,
-            secondaryBackgroundColorArgb = 0xFF1A2540,
-            backgroundGradientEnabled = true,
-            animationStyle = AnimationStyle.NONE,
-            elements = listOf(
-                TextElement(
-                    id = newElementId(),
-                    xFraction = 0.5f,
-                    yFraction = 0.48f,
-                    text = "{time}",
-                    colorArgb = 0xFFF8FAFC,
-                    fontSizeSp = 38f,
-                    bold = true,
-                    dynamicTemplate = true,
-                    zIndex = 0,
-                ),
-                BatteryGaugeElement(
-                    id = newElementId(),
-                    xFraction = 0.5f,
-                    yFraction = 0.57f,
-                    style = BatteryGaugeStyle.BAR,
-                    widthFraction = 0.56f,
-                    heightFraction = 0.036f,
-                    activeColorArgb = 0xFF64D2FF,
-                    zIndex = 1,
-                ),
-            ),
-            updatedAtEpochMs = System.currentTimeMillis(),
-        )
-        viewModelScope.launch {
-            repository.saveDesign(newDesign)
-            openEditor(newDesign)
+        openEditor(emptyDesign(designs.value), isNew = true)
+    }
+
+    fun restorePrevious(id: String) = saveOnce {
+        val restored = repository.restorePrevious(id)
+        if (restored == null) {
+            _snackbarMessages.tryEmit(SnackbarEvent("前の保存内容が見つかりません"))
+        } else {
+            preview(restored)
+            _snackbarMessages.tryEmit(SnackbarEvent("前の保存内容に戻しました"))
         }
     }
 
@@ -495,6 +484,15 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         val session = editorSession
         saveOnce {
             refreshWallpaperStatus()
+            if (!state.hasUnsavedChanges && state.design.id in PresetDesigns.ids && launchPicker != null) {
+                if (repository.selectWallpaper(state.design.id)) {
+                    preview(state.design)
+                    finishApply(launchPicker)
+                } else {
+                    _snackbarMessages.tryEmit(SnackbarEvent("デザインが見つかりません"))
+                }
+                return@saveOnce
+            }
             val target = state.saveTarget(
                 activeId = activeDesignId.value,
                 wallpaperInUse = _isWallpaperActive.value || _homeActive.value,
@@ -526,6 +524,14 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun inspectElement(id: String?) {
+        selectElement(id)
+        val selected = _editorState.value.selectedElement ?: return
+        _editorState.update {
+            it.copy(activeTab = if (selected.isFullBackground()) EditorToolTab.BACKGROUND else EditorToolTab.EDIT)
+        }
+    }
+
     fun selectToolTab(tab: EditorToolTab?) {
         finishInspectorEdit()
         _editorState.update { current ->
@@ -545,14 +551,19 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun EditorUiState.afterHistoryChange() = copy(
+        hasUnsavedChanges = design != editorStart,
+        activeTab = if (activeTab == EditorToolTab.EDIT && selectedElement == null) null else activeTab,
+    )
+
     fun undo() {
         finishInspectorEdit()
-        _editorState.update { EditorReducer.undo(it) }
+        _editorState.update { EditorReducer.undo(it).afterHistoryChange() }
     }
 
     fun redo() {
         finishInspectorEdit()
-        _editorState.update { EditorReducer.redo(it) }
+        _editorState.update { EditorReducer.redo(it).afterHistoryChange() }
     }
 
     // --- Gesture Transforms (drag / pinch / rotate) ---
@@ -639,12 +650,14 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Element Creation ---
 
-    fun addTextElement() {
+    fun addTextElement(text: String) {
+        if (text.isBlank()) return
+        finishInspectorEdit()
         val el = TextElement(
             id = newElementId(),
             xFraction = 0.5f,
-            yFraction = 0.52f,
-            text = "LockCanvas",
+            yFraction = _editorState.value.design.newTextY(),
+            text = text,
             colorArgb = 0xFFF8FAFC,
             fontSizeSp = 24f,
             bold = true,
@@ -794,7 +807,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         asBackground: Boolean = false,
     ) {
         val session = editorSession
-        viewModelScope.launch {
+        saveOnce {
             fileOperations.withLock {
                 val savedFileUri = withContext(Dispatchers.IO) {
                     CanvasImageStore.importImage(getApplication(), sourceUri)
@@ -822,7 +835,8 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                             } else {
                                 EditorReducer.addElement(it, image)
                             }
-                            next.copy(activeTab = EditorToolTab.EDIT)
+                            if (asBackground) next.copy(activeTab = null, selectedElementId = null)
+                            else next.copy(activeTab = EditorToolTab.EDIT)
                         }
                     }
                 }

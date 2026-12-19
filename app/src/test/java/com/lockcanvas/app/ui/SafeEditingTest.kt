@@ -1,0 +1,124 @@
+package com.lockcanvas.app.ui
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.lockcanvas.app.data.DesignRepository
+import com.lockcanvas.app.data.LockCanvasJson
+import com.lockcanvas.app.data.ProtectTemplates
+import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.ImageElement
+import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.model.TextElement
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SafeEditingTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val preset = PresetDesigns.defaultDesign()
+
+    @Test
+    fun consecutiveCaptionsGetSeparatePositionsAndUndoRestoresTheFirst() {
+        var state = EditorUiState(design = emptyDesign(emptyList()))
+        fun caption(id: String) = TextElement(id = id, text = id, yFraction = state.design.newTextY())
+        state = EditorReducer.addElement(state, caption("A"))
+        val both = EditorReducer.addElement(state, caption("B"))
+        assertEquals(2, both.design.elements.map { it.yFraction }.distinct().size)
+        val previous = EditorReducer.undo(both)
+        assertEquals(state.design, previous.design)
+        assertEquals(both.design, EditorReducer.redo(previous).design)
+    }
+
+    @Test
+    fun untouchedNewDesignStartsEmptyAndUsesFirstAvailablePersonalNumber() {
+        val first = emptyDesign(PresetDesigns.all())
+        assertEquals("マイデザイン 1", first.name)
+        assertTrue(first.elements.isEmpty())
+        assertEquals("マイデザイン 2", emptyDesign(listOf(first)).name)
+        assertNotEquals(first.id, emptyDesign(emptyList()).id)
+    }
+
+    @Test
+    fun migrationPreservesLegacyEditsAndAllPointersExactlyOnce() = runTest {
+        val legacy = preset.copy(backgroundColorArgb = 1234L)
+        val catalog = stringPreferencesKey("designs_json")
+        val active = stringPreferencesKey("active_design_id")
+        val pending = stringPreferencesKey("pending_wallpaper_id")
+        val draft = stringPreferencesKey("editor_draft_json")
+        val prefs = mutablePreferencesOf(
+            catalog to LockCanvasJson.encodeToString(listOf(legacy)),
+            active to legacy.id, pending to legacy.id,
+            draft to LockCanvasJson.encodeToString(legacy.copy(name = "下書き")),
+        )
+        val result = ProtectTemplates.migrate(prefs)
+        val all = LockCanvasJson.decodeFromString<List<CanvasDesign>>(result[catalog]!!)
+        assertTrue(preset in all)
+        val personal = all.single { it.id !in PresetDesigns.ids }
+        assertEquals(legacy, personal.copy(id = legacy.id, name = legacy.name))
+        assertEquals(personal.id, result[active])
+        assertEquals(personal.id, result[pending])
+        assertEquals(legacy.copy(id = personal.id, name = "下書き"),
+            LockCanvasJson.decodeFromString<CanvasDesign>(result[draft]!!))
+        assertFalse(ProtectTemplates.shouldMigrate(result))
+        assertEquals(result, ProtectTemplates.migrate(result))
+    }
+
+    @Test
+    fun noPersonalDuplicatesFromTimestampsOrDamagedCatalog() = runTest {
+        val catalog = stringPreferencesKey("designs_json")
+        val clean = mutablePreferencesOf(catalog to LockCanvasJson.encodeToString(listOf(preset.copy(updatedAtEpochMs = 1))))
+        val migrated = ProtectTemplates.migrate(clean)
+        assertEquals(PresetDesigns.all(), LockCanvasJson.decodeFromString<List<CanvasDesign>>(migrated[catalog]!!))
+        val damaged = mutablePreferencesOf(catalog to "unreadable")
+        assertEquals(damaged, ProtectTemplates.migrate(damaged))
+    }
+
+    @Test
+    fun templateIsProtectedWhenSavingApplyingOrDeleting() = runTest {
+        val repo = DesignRepository(PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("templates.preferences_pb")
+        })
+        val edit = preset.copy(name = "変更後")
+        val first = repo.saveDesign(edit)
+        val applied = repo.saveDesign(edit, activate = true)
+        assertEquals("変更後", first.name)
+        assertEquals("変更後 2", applied.name)
+        assertNotEquals(first.id, applied.id)
+        assertNotEquals(preset.id, applied.id)
+        repo.deleteDesign(preset.id)
+        assertTrue(preset in repo.designsFlow.first())
+        assertEquals(applied, repo.activeDesignFlow.first())
+        assertEquals(applied.id, repo.pendingWallpaperIdFlow.first())
+        assertNull(repo.restorePrevious(preset.id))
+    }
+
+    @Test
+    fun previousPhotoSurvivesResaveAndRestoreCanBeReversed() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("previous.preferences_pb")
+        }
+        val repo = DesignRepository(store)
+        fun photo(name: String) = ImageElement(id = "photo", uriString = "file:///local/img_$name.webp")
+        val before = repo.saveDesign(CanvasDesign("mine", "作品", elements = listOf(photo("a"))))
+        val after = repo.saveDesign(before.copy(elements = listOf(photo("b"))))
+        repo.saveDesign(after, activate = true)
+        val reopened = DesignRepository(store)
+        assertEquals(setOf("mine"), reopened.restorableIds.first())
+        assertTrue(reopened.imageReferences().containsAll(listOf(photo("a").uriString, photo("b").uriString)))
+        assertEquals(before.elements, reopened.restorePrevious("mine")!!.elements)
+        assertEquals(before.elements, reopened.activeDesignFlow.first().elements)
+        assertEquals(after.elements, reopened.restorePrevious("mine")!!.elements)
+        reopened.deleteDesign("mine")
+        assertTrue(reopened.restorableIds.first().isEmpty())
+        assertFalse(photo("a").uriString in reopened.imageReferences())
+    }
+}

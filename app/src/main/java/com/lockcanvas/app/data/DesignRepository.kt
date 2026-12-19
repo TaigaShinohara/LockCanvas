@@ -37,7 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 private val Context.lockCanvasDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lock_canvas_designs",
-    produceMigrations = { listOf(PresetCatalogMigration) },
+    produceMigrations = { listOf(PresetCatalogMigration, ProtectTemplates) },
 )
 
 val LockCanvasJson: Json = Json {
@@ -47,7 +47,11 @@ val LockCanvasJson: Json = Json {
 }
 
 private val DESIGNS_JSON_KEY = stringPreferencesKey("designs_json")
+private val ACTIVE_DESIGN_ID_KEY = stringPreferencesKey("active_design_id")
+private val PENDING_WALLPAPER_ID = stringPreferencesKey("pending_wallpaper_id")
 private val DRAFT_JSON_KEY = stringPreferencesKey("editor_draft_json")
+private const val PREVIOUS_PREFIX = "previous_design_"
+private fun previousKey(id: String) = stringPreferencesKey(PREVIOUS_PREFIX + id)
 private const val BACKUP_KEY_PREFIX = "unreadable_backup_"
 private val IMAGE_URI_PATTERN = Regex("""file:[^"\\]*img_[^"\\]+""")
 
@@ -249,6 +253,49 @@ private object PresetCatalogMigration : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+/** Split legacy in-place edits from their templates without changing the displayed artwork. */
+internal object ProtectTemplates : DataMigration<Preferences> {
+    private val done = booleanPreferencesKey("protected_templates_v1")
+
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData[done] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        if (!shouldMigrate(currentData)) return currentData
+        val prefs = currentData.toMutablePreferences()
+        val stored = decodeStoredDesigns(prefs[DESIGNS_JSON_KEY])
+        if (stored.corrupt) return currentData
+        val originals = PresetDesigns.all().associateBy { it.id }
+        val result = mutableListOf<CanvasDesign>()
+        val draft = prefs[DRAFT_JSON_KEY]?.let { raw ->
+            runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(raw) }.getOrNull()
+        }
+        val active = prefs[ACTIVE_DESIGN_ID_KEY] ?: PresetDesigns.defaultDesign().id
+        for (design in stored.designs) {
+            val original = originals[design.id]
+            if (original == null) {
+                result += design
+            } else if (design.copy(updatedAtEpochMs = original.updatedAtEpochMs) != original) {
+                val id = "design_${UUID.randomUUID()}"
+                val name = if (design.name == original.name) "${design.name}（編集済み）" else design.name
+                result += design.copy(id = id, name = name)
+                if (active == design.id) prefs[ACTIVE_DESIGN_ID_KEY] = id
+                if (prefs[PENDING_WALLPAPER_ID] == design.id) prefs[PENDING_WALLPAPER_ID] = id
+                if (draft?.id == design.id) prefs.writeDraft(LockCanvasJson.encodeToString(draft.copy(id = id)))
+            }
+        }
+        // Never reuse an ID belonging to an entry this version cannot decode.
+        val reserved = stored.unreadable.mapNotNull {
+            runCatching { it.jsonObject["id"]?.jsonPrimitive?.content }.getOrNull()
+        }.toSet()
+        result += originals.values.filterNot { it.id in reserved }
+        if (prefs[DESIGNS_JSON_KEY] != null && result != stored.designs) prefs.writeDesigns(result)
+        prefs[done] = true
+        return prefs
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 class DesignRepository internal constructor(private val dataStore: DataStore<Preferences>) {
     constructor(context: Context) : this(context.applicationContext.lockCanvasDataStore)
 
@@ -288,6 +335,30 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
         .map { it[PENDING_WALLPAPER_ID] }
         .distinctUntilChanged()
 
+    val restorableIds = safePreferencesFlow
+        .map { prefs -> prefs.asMap().keys.map { it.name }.filter { it.startsWith(PREVIOUS_PREFIX) }
+            .mapTo(mutableSetOf()) { it.removePrefix(PREVIOUS_PREFIX) } }
+        .distinctUntilChanged()
+
+    /** Swapping makes a mistaken restore reversible too. */
+    suspend fun restorePrevious(id: String): CanvasDesign? {
+        if (id in PresetDesigns.ids) return null
+        var restored: CanvasDesign? = null
+        dataStore.edit { prefs ->
+            val raw = prefs[previousKey(id)] ?: return@edit
+            val previous = runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(raw) }
+                .getOrNull()?.takeIf { it.id == id } ?: return@edit
+            val designs = decodeDesigns(prefs[DESIGNS_JSON_KEY]).toMutableList()
+            val index = designs.indexOfFirst { it.id == id }
+            if (index < 0) return@edit
+            prefs[previousKey(id)] = LockCanvasJson.encodeToString(designs[index])
+            designs[index] = previous.copy(updatedAtEpochMs = System.currentTimeMillis())
+            prefs.writeDesigns(designs)
+            restored = designs[index]
+        }
+        return restored
+    }
+
     suspend fun confirmWallpaper() {
         dataStore.edit { it.remove(PENDING_WALLPAPER_ID) }
     }
@@ -310,15 +381,21 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
         val draft = draftRaw?.let {
             runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(it) }.getOrNull()
         }
+        val history = mutableListOf<CanvasDesign>()
         val unreadableRaw = buildList {
             stored.unreadable.forEach { add(it.toString()) }
             if (stored.corrupt) prefs[DESIGNS_JSON_KEY]?.let(::add)
             if (draft == null) draftRaw?.let(::add)
             prefs.asMap().forEach { (key, value) ->
                 if (key.name.startsWith(BACKUP_KEY_PREFIX)) add(value.toString())
+                if (key.name.startsWith(PREVIOUS_PREFIX)) {
+                    runCatching { LockCanvasJson.decodeFromString<CanvasDesign>(value.toString()) }
+                        .onSuccess { history.add(it) }
+                        .onFailure { add(value.toString()) }
+                }
             }
         }
-        val readable = (stored.designs + listOfNotNull(draft)).flatMap { it.elements }
+        val readable = (stored.designs + history + listOfNotNull(draft)).flatMap { it.elements }
             .filterIsInstance<ImageElement>().map { it.uriString }
         return (readable + unreadableRaw.flatMap(::imageUrisIn)).toSet()
     }
@@ -328,13 +405,29 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
         activate: Boolean = false,
         draftId: String? = null,
     ): CanvasDesign {
-        val stamped = design.copy(updatedAtEpochMs = System.currentTimeMillis())
+        val target = if (design.id in PresetDesigns.ids) {
+            val original = PresetDesigns.all().first { it.id == design.id }
+            design.copy(
+                id = "design_${UUID.randomUUID()}",
+                name = if (original.name == design.name) "${design.name}（コピー）" else design.name,
+            )
+        } else design
+        var stamped = target.copy(updatedAtEpochMs = System.currentTimeMillis())
         dataStore.edit { prefs ->
             val current = decodeDesigns(prefs[DESIGNS_JSON_KEY]).toMutableList()
             val idx = current.indexOfFirst { it.id == stamped.id }
             if (idx >= 0) {
+                val old = current[idx]
+                if (old.copy(updatedAtEpochMs = stamped.updatedAtEpochMs) != stamped) {
+                    prefs[previousKey(old.id)] = LockCanvasJson.encodeToString(old)
+                }
                 current[idx] = stamped
             } else {
+                val names = current.mapTo(hashSetOf()) { it.name }
+                if (target.name in names) {
+                    val unique = generateSequence(2) { it + 1 }.map { "${target.name} $it" }.first { it !in names }
+                    stamped = stamped.copy(name = unique)
+                }
                 current.add(0, stamped)
             }
             prefs.writeDesigns(current)
@@ -353,11 +446,13 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
     }
 
     suspend fun deleteDesign(id: String) {
+        if (id in PresetDesigns.ids) return
         dataStore.edit { prefs ->
             val current = decodeDesigns(prefs[DESIGNS_JSON_KEY]).toMutableList()
             val updated = current.filterNot { it.id == id }
             val nonEmpty = updated.ifEmpty { listOf(PresetDesigns.defaultDesign()) }
             prefs.writeDesigns(nonEmpty)
+            prefs.remove(previousKey(id))
             if (prefs[PENDING_WALLPAPER_ID] == id) prefs.remove(PENDING_WALLPAPER_ID)
             val activeId = prefs[ACTIVE_DESIGN_ID_KEY]
             if (activeId == id || nonEmpty.none { it.id == activeId }) {
@@ -386,7 +481,7 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
             val source = current.firstOrNull { it.id == id } ?: return@edit
             val copy = source.copy(
                 id = "design_${UUID.randomUUID().toString().take(8)}",
-                name = "${source.name} Copy",
+                name = "${source.name}（コピー）",
                 updatedAtEpochMs = System.currentTimeMillis(),
             )
             val sourceIdx = current.indexOfFirst { it.id == id }
@@ -405,7 +500,7 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
             prefs.remove(PENDING_WALLPAPER_ID)
             prefs.remove(DRAFT_JSON_KEY)
             // An explicit reset is the one place preserved data is discarded.
-            prefs.asMap().keys.filter { it.name.startsWith(BACKUP_KEY_PREFIX) }
+            prefs.asMap().keys.filter { it.name.startsWith(BACKUP_KEY_PREFIX) || it.name.startsWith(PREVIOUS_PREFIX) }
                 .forEach { prefs.remove(it) }
         }
     }
@@ -414,8 +509,6 @@ class DesignRepository internal constructor(private val dataStore: DataStore<Pre
         decodeStoredDesigns(rawJson).designs
 
     companion object {
-        private val ACTIVE_DESIGN_ID_KEY = stringPreferencesKey("active_design_id")
-        private val PENDING_WALLPAPER_ID = stringPreferencesKey("pending_wallpaper_id")
 
         @Volatile
         private var instance: DesignRepository? = null
