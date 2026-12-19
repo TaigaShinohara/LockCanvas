@@ -14,7 +14,7 @@ import java.util.UUID
 import kotlin.math.abs
 
 sealed interface ScreenRoute {
-    data object Onboarding : ScreenRoute
+    data class Preview(val design: CanvasDesign) : ScreenRoute
     data object Home : ScreenRoute
     data object Editor : ScreenRoute
     data object SettingsInfo : ScreenRoute
@@ -22,8 +22,8 @@ sealed interface ScreenRoute {
 }
 
 enum class EditorToolTab(val label: String) {
-    ADD("追加"),
-    EDIT("編集"),
+    ADD("パーツ追加"),
+    EDIT("見た目と動き"),
     BACKGROUND("背景・演出"),
     RULES("自動切替"),
     LAYERS("重なり順"),
@@ -370,3 +370,8 @@ object EditorReducer {
 
 fun CanvasElement.isFullBackground(): Boolean =
     this is ImageElement && widthFraction >= 1f && heightFraction >= 1f
+
+internal fun EditorUiState.saveTarget(activeId: String, wallpaperInUse: Boolean, apply: Boolean): CanvasDesign {
+    if (apply || !hasUnsavedChanges || !wallpaperInUse || design.id != activeId) return design
+    return design.copy(id = "design_${UUID.randomUUID()}", name = "${design.name}（コピー）")
+}

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,31 +20,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,10 +89,15 @@ fun HomeScreen(
     chargingAnimationEnabled: Boolean,
     isWallpaperActive: Boolean,
     snackbarHostState: SnackbarHostState,
-    onApplyWallpaperClick: () -> Unit,
+    preview: CanvasDesign?,
+    onPreview: (CanvasDesign) -> Unit,
+    onBack: () -> Unit,
+    onUse: (CanvasDesign) -> Unit,
+    homeActive: Boolean,
+    pendingId: String?,
+    saving: Boolean,
     onCreateNewClick: () -> Unit,
     onOpenEditor: (CanvasDesign) -> Unit,
-    onSetActiveDesign: (String) -> Unit,
     onDuplicateDesign: (String) -> Unit,
     onDeleteDesign: (String) -> Unit,
     onExportDesign: (CanvasDesign) -> Unit,
@@ -111,7 +116,10 @@ fun HomeScreen(
     // advanced at about 30 fps so the gallery stays light. With no moving
     // design in the list it does not run at all.
     val clock = remember { mutableFloatStateOf(0f) }
-    val anyAnimated = remember(designs) { designs.any { SceneAnimation.frameIntervalMs(it) != null } }
+    val grid = rememberLazyGridState()
+    val anyAnimated = remember(designs, preview) {
+        (preview?.let { listOf(it) } ?: designs).any { SceneAnimation.frameIntervalMs(it) != null }
+    }
     LaunchedEffect(anyAnimated) {
         if (!anyAnimated) return@LaunchedEffect
         var startNanos = -1L
@@ -129,25 +137,86 @@ fun HomeScreen(
 
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    val featuredId = if (isWallpaperActive) activeDesignId else pendingId
+    val gallery = remember(designs, featuredId) { designs.sortedByDescending { it.id == featuredId } }
+    if (preview != null) {
+        BackHandler { if (!saving) onBack() }
+        val applied = isWallpaperActive && preview.id == activeDesignId
+        val retry = !isWallpaperActive && preview.id == pendingId
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            preview.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, enabled = !saving) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "一覧に戻る")
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            WallpaperLayout(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
+                artwork = {
+                    Canvas(Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(RoundedCornerShape(24.dp))) {
+                        drawIntoCanvas { canvas ->
+                            thumbnailRenderer.drawScene(
+                                canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
+                                design = preview, snapshot = snapshot.withLiveSeconds(),
+                                animationTimeSec = clock.floatValue + 1.2f, selectedElementId = null,
+                                showSafeAreaGuides = false, showChargingAnimation = chargingAnimationEnabled,
+                            )
+                        }
+                    }
+                    SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+                },
+            ) {
+                val hint = when {
+                    applied -> "ロック画面に設定済み"
+                    homeActive -> "ホーム画面の壁紙も同時に変わります"
+                    isWallpaperActive -> "今のロック画面から切り替わります"
+                    else -> "次の画面でロック画面を含む設定先を選びます"
+                }
+                Text(
+                    hint, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                Button(
+                    onClick = { if (applied) onBack() else onUse(preview) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    enabled = !saving,
+                ) {
+                    Text(
+                        when {
+                            applied -> "一覧に戻る"
+                            retry -> "ロック画面の設定を再開"
+                            isWallpaperActive -> "このデザインに切り替える"
+                            else -> "このデザインを使う"
+                        },
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                TextButton(onClick = { onOpenEditor(preview) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                    Text("自分好みに編集する")
+                }
+            }
+        }
+        return
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = "LockCanvas",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                },
+                title = { Text("壁紙を選ぶ", style = MaterialTheme.typography.titleLarge) },
                 actions = {
-                    if (isWallpaperActive) {
-                        IconButton(onClick = onApplyWallpaperClick) {
-                            Icon(
-                                imageVector = Icons.Outlined.Wallpaper,
-                                contentDescription = "壁紙設定を開く",
-                            )
-                        }
-                    }
                     IconButton(onClick = onImportDesign) {
                         Icon(
                             imageVector = Icons.Outlined.FileDownload,
@@ -181,7 +250,8 @@ fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Adaptive(136.dp),
+            state = grid,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -194,16 +264,8 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (!isWallpaperActive) {
-                item(span = { GridItemSpan(2) }) {
-                    WallpaperStatusBanner(
-                        onApplyWallpaperClick = onApplyWallpaperClick,
-                    )
-                }
-            }
-
-            items(designs, key = { it.id }) { design ->
-                val isActive = design.id == activeDesignId
+            items(gallery, key = { it.id }) { design ->
+                val isActive = design.id == featuredId
                 DesignThumbnailCard(
                     design = design,
                     snapshot = snapshot,
@@ -212,8 +274,7 @@ fun HomeScreen(
                     isWallpaperActive = isWallpaperActive,
                     renderer = thumbnailRenderer,
                     timeProvider = { clock.floatValue },
-                    onClick = { onOpenEditor(design) },
-                    onSetActive = { onSetActiveDesign(design.id) },
+                    onClick = { onPreview(design) },
                     onDuplicate = { onDuplicateDesign(design.id) },
                     onExport = { onExportDesign(design) },
                     onDelete = { pendingDeleteDesign = design },
@@ -251,54 +312,6 @@ fun HomeScreen(
 }
 
 @Composable
-private fun WallpaperStatusBanner(
-    onApplyWallpaperClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Smartphone,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = "まだロック画面に設定されていません",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = "デザインを「選択中」にするだけでは、ロック画面には映りません。下のボタンから1回だけ設定してください。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FilledTonalButton(
-                onClick = onApplyWallpaperClick,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Text("ロック画面に設定する")
-            }
-        }
-    }
-}
-
-@Composable
 private fun DesignThumbnailCard(
     design: CanvasDesign,
     snapshot: DynamicDataSnapshot,
@@ -308,7 +321,6 @@ private fun DesignThumbnailCard(
     renderer: CanvasSceneRenderer,
     timeProvider: () -> Float,
     onClick: () -> Unit,
-    onSetActive: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
@@ -366,27 +378,10 @@ private fun DesignThumbnailCard(
                         color = MaterialTheme.colorScheme.primary,
                     ) {
                         Text(
-                            text = if (isWallpaperActive) "設定済み" else "選択中",
+                            text = if (isWallpaperActive) "設定済み" else "設定を再開",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                } else {
-                    Surface(
-                        onClick = onSetActive,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
-                        shape = RoundedCornerShape(99.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Text(
-                            text = "選択する",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                         )
                     }
                 }
@@ -422,7 +417,7 @@ private fun DesignThumbnailCard(
                         text = design.name,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (design.description.isNotBlank()) {
@@ -454,18 +449,6 @@ private fun DesignThumbnailCard(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                     ) {
-                        if (!isActive) {
-                            DropdownMenuItem(
-                                text = { Text("選択する") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onSetActive()
-                                },
-                            )
-                        }
                         DropdownMenuItem(
                             text = { Text("書き出し") },
                             leadingIcon = {

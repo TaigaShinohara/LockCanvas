@@ -7,12 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,7 +26,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.ui.LockCanvasViewModel
 import com.lockcanvas.app.ui.ScreenRoute
-import com.lockcanvas.app.ui.onboarding.OnboardingScreen
 import com.lockcanvas.app.ui.screens.EditorScreen
 import com.lockcanvas.app.ui.screens.HomeScreen
 import com.lockcanvas.app.ui.screens.SettingsInfoScreen
@@ -54,8 +50,10 @@ fun LockCanvasApp(
     viewModel: LockCanvasViewModel = viewModel(),
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
-    val onboardingChecked by viewModel.onboardingChecked.collectAsStateWithLifecycle()
-    val onboardingGoal by viewModel.onboardingGoal.collectAsStateWithLifecycle()
+    val ready by viewModel.ready.collectAsStateWithLifecycle()
+    val saving by viewModel.saving.collectAsStateWithLifecycle()
+    val homeActive by viewModel.homeActive.collectAsStateWithLifecycle()
+    val pendingId by viewModel.pendingWallpaperId.collectAsStateWithLifecycle()
     val designs by viewModel.designs.collectAsStateWithLifecycle()
     val activeDesignId by viewModel.activeDesignId.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
@@ -72,7 +70,6 @@ fun LockCanvasApp(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var showWallpaperGuideDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -95,10 +92,6 @@ fun LockCanvasApp(
             viewModel.wallpaperPickerUnavailable()
         }
     }
-    val requestWallpaperPicker: () -> Unit = {
-        if (isWallpaperActive) launchWallpaperPicker() else showWallpaperGuideDialog = true
-    }
-
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { event ->
             val result = snackbarHostState.showSnackbar(
@@ -110,9 +103,6 @@ fun LockCanvasApp(
                     SnackbarDuration.Short
                 },
             )
-            if (result == SnackbarResult.ActionPerformed && event.openWallpaperPickerOnAction) {
-                requestWallpaperPicker()
-            }
             if (result == SnackbarResult.ActionPerformed && event.undoOnAction) {
                 viewModel.undo()
             }
@@ -123,34 +113,25 @@ fun LockCanvasApp(
         viewModel.refreshWallpaperStatus()
     }
 
-    if (!onboardingChecked) return
+    if (!ready) return
 
-    when (route) {
-        ScreenRoute.Onboarding -> OnboardingScreen(
-            initialGoal = onboardingGoal,
-            liveSnapshot = liveSnapshot,
-            onCompleteToWallpaper = { goal ->
-                viewModel.completeOnboardingToWallpaper(goal, requestWallpaperPicker)
-            },
-            onTryLater = { goal ->
-                viewModel.completeOnboardingLater(goal, isSkip = false)
-            },
-            onSkip = { goal ->
-                viewModel.completeOnboardingLater(goal, isSkip = true)
-            },
-        )
-
-        ScreenRoute.Home -> HomeScreen(
+    when (val screen = route) {
+        ScreenRoute.Home, is ScreenRoute.Preview -> HomeScreen(
+            preview = (screen as? ScreenRoute.Preview)?.design,
+            onPreview = viewModel::preview,
+            onBack = viewModel::openHome,
+            onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },
+            homeActive = homeActive,
+            pendingId = pendingId,
+            saving = saving,
             designs = designs,
             activeDesignId = activeDesignId,
             snapshot = liveSnapshot,
             chargingAnimationEnabled = chargingAnimation,
             isWallpaperActive = isWallpaperActive,
             snackbarHostState = snackbarHostState,
-            onApplyWallpaperClick = requestWallpaperPicker,
             onCreateNewClick = { viewModel.createNewDesignAndEdit() },
             onOpenEditor = { design -> viewModel.openEditor(design) },
-            onSetActiveDesign = { id -> viewModel.applyDesign(id) },
             onDuplicateDesign = { id -> viewModel.duplicateSavedDesign(id) },
             onDeleteDesign = { id -> viewModel.deleteSavedDesign(id) },
             onExportDesign = { design ->
@@ -168,10 +149,13 @@ fun LockCanvasApp(
             chargingAnimationEnabled = chargingAnimation,
             liveSnapshot = liveSnapshot,
             snackbarHostState = snackbarHostState,
-            onApplyWallpaperClick = { viewModel.applyCurrentDesign(requestWallpaperPicker) },
-            onBack = { viewModel.openHome() },
+            onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker) },
+            saving = saving,
+            homeActive = homeActive,
+            saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
+                editorState.design.id == activeDesignId,
+            onBack = viewModel::leaveEditor,
             onSave = { viewModel.saveCurrentDesign() },
-            onSaveAndExit = { viewModel.saveCurrentDesign(exitEditor = true) },
             onRenameDesign = { name -> viewModel.renameDesign(name) },
             onUndo = { viewModel.undo() },
             onRedo = { viewModel.redo() },
@@ -221,8 +205,6 @@ fun LockCanvasApp(
         ScreenRoute.SettingsInfo -> SettingsInfoScreen(
             snackbarHostState = snackbarHostState,
             onBack = { viewModel.openHome() },
-            onLaunchWallpaperPicker = requestWallpaperPicker,
-            onReplayOnboarding = { viewModel.openOnboardingReplay() },
             onResetToPresets = { viewModel.resetToPresets() },
             optionalFeatures = optionalFeatures,
             onSetOptionalFeature = viewModel::setOptionalFeature,
@@ -230,30 +212,5 @@ fun LockCanvasApp(
         )
 
         ScreenRoute.Todo -> TodoScreen(onBack = { viewModel.openSettingsInfo() })
-    }
-
-    if (showWallpaperGuideDialog) {
-        AlertDialog(
-            onDismissRequest = { showWallpaperGuideDialog = false },
-            title = { Text("ロック画面への設定方法") },
-            text = {
-                Text("次の画面で「壁紙に設定」を押し、「ロック画面」（または「ホームとロック画面」）を選ぶと反映されます。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showWallpaperGuideDialog = false
-                        launchWallpaperPicker()
-                    },
-                ) {
-                    Text("設定画面を開く")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showWallpaperGuideDialog = false }) {
-                    Text("あとで")
-                }
-            },
-        )
     }
 }

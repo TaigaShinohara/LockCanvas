@@ -40,7 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +51,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -74,7 +78,6 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Hexagon
@@ -177,7 +180,9 @@ fun EditorScreen(
     onApplyWallpaperClick: () -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit,
-    onSaveAndExit: () -> Unit,
+    saving: Boolean,
+    homeActive: Boolean,
+    saveAsCopy: Boolean,
     onRenameDesign: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -330,12 +335,19 @@ fun EditorScreen(
         pendingImageAsBackground = false
     }
 
-    var guideHintDismissed by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val availableWidth = configuration.screenWidthDp / LocalDensity.current.fontScale
+    val compact = availableWidth < 360
+    val shortAction = compact || (configuration.screenWidthDp > configuration.screenHeightDp && availableWidth < 570)
+    val panelHeight = (configuration.screenHeightDp * 0.44f).dp.coerceIn(140.dp, 300.dp)
+    val saveLabel = if (saveAsCopy) "コピーを保存" else "保存だけ"
     var showRenameDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showAddRuleDialog by remember { mutableStateOf(false) }
 
-    val handleBackRequest: () -> Unit = {
+    val handleBackRequest: () -> Unit = back@{
+        if (saving) return@back
         if (previewMode) {
             previewMode = false
         } else if (state.activeTab != null) {
@@ -386,15 +398,9 @@ fun EditorScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (state.hasUnsavedChanges) {
+                        if (!compact) {
                             Text(
-                                text = "未保存の変更あり",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            Text(
-                                text = "保存済み",
+                                text = if (state.hasUnsavedChanges) "未保存の変更あり" else "保存済み",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -402,49 +408,24 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onUndo, enabled = state.canUndo) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "元に戻す",
-                        )
+                    if (!previewMode && (!compact || state.canUndo)) {
+                        IconButton(onClick = onUndo, enabled = state.canUndo) {
+                            Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す")
+                        }
                     }
-                    IconButton(onClick = onRedo, enabled = state.canRedo) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Redo,
-                            contentDescription = "やり直す",
-                        )
+                    if (!previewMode && (!compact || state.canRedo)) {
+                        IconButton(onClick = onRedo, enabled = state.canRedo) {
+                            Icon(Icons.AutoMirrored.Rounded.Redo, "やり直す")
+                        }
                     }
-                    IconButton(onClick = onToggleSafeAreaGuides) {
-                        Icon(
-                            imageVector = Icons.Outlined.GridOn,
-                            contentDescription = if (state.showSafeAreaGuides) {
-                                "時計や通知を避ける案内を隠す"
-                            } else {
-                                "時計や通知を避ける案内を表示"
-                            },
-                            tint = if (state.showSafeAreaGuides) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    IconButton(onClick = onApplyWallpaperClick) {
-                        Icon(
-                            imageVector = Icons.Outlined.Wallpaper,
-                            contentDescription = "ロック画面に設定",
-                        )
-                    }
-                    Button(
-                        onClick = onSave,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 38.dp),
-                    ) {
-                        Text("保存", style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = {
+                        previewMode = !previewMode
+                        if (previewMode) {
+                            onSelectToolTab(null)
+                            replayEntrance()
+                        }
+                    }) {
+                        Text(if (previewMode) "編集に戻る" else "仕上がり")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -460,19 +441,9 @@ fun EditorScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            // Center Interactive Phone Preview
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+        WallpaperLayout(
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            artwork = {
                 InteractiveCanvasStage(
                     state = state,
                     snapshot = effectiveSnapshot,
@@ -480,10 +451,6 @@ fun EditorScreen(
                     interactionProvider = interactionProvider,
                     liveSeconds = !state.simulatorEnabled,
                     previewMode = previewMode,
-                    onTogglePreview = {
-                        previewMode = !previewMode
-                        if (previewMode) replayEntrance()
-                    },
                     onPreviewTouch = addPreviewTouch,
                     showChargingAnimation = showChargingAnimation,
                     renderer = renderer,
@@ -511,48 +478,44 @@ fun EditorScreen(
                         )
                     }
                 }
-            }
-
-            if (state.showSafeAreaGuides && !guideHintDismissed) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "色のついた帯は、時計や通知が重なる場所です",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                    TextButton(onClick = { guideHintDismissed = true }) {
-                        Text("閉じる", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-
-            // Beginner-friendly 1-line operation hint (when panel is closed)
-            if (state.activeTab == null || previewMode) {
-                val hintText = if (previewMode) {
-                    "おためし中：画面をさわると、ロック画面と同じように反応します"
-                } else if (state.selectedElement != null) {
-                    "ドラッグで移動・2本指で拡縮・回転・「編集」で見た目と動きを調整"
-                } else {
-                    "タップで選択・ドラッグで移動・「追加」でパーツ追加"
+            },
+        ) {
+            if (state.activeTab == null) {
+                val hint = when {
+                    previewMode -> "時計の位置やタッチの反応は端末によって異なります"
+                    state.selectedElement != null -> "指で移動・2本指で大きさや向きを変更"
+                    state.showSafeAreaGuides -> "色の帯は時計や通知の目安です。指でパーツを移動"
+                    else -> "パーツは指で動かせます"
                 }
                 Text(
-                    text = hintText,
-                    style = MaterialTheme.typography.labelSmall,
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
+                if (homeActive) {
+                    Text("設定するとホーム画面も変わります", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onSave, enabled = !saving) { Text(saveLabel) }
+                    Button(
+                        onClick = onApplyWallpaperClick,
+                        enabled = !saving,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            if (shortAction) "保存して設定" else "保存してロック画面に設定",
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
             }
 
             // Expandable Tool Panel above Dock (Progressive Disclosure)
@@ -565,7 +528,7 @@ fun EditorScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 300.dp),
+                        .heightIn(max = panelHeight),
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -687,52 +650,59 @@ fun EditorScreen(
                 }
             }
 
-            // Bottom Tool Dock (Edge-to-Edge to screen bottom, zero black gap)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
+            if (!previewMode) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DockTabItem(
-                        icon = Icons.Outlined.AddBox,
-                        label = "追加",
-                        selected = state.activeTab == EditorToolTab.ADD,
-                        onClick = { onSelectToolTab(EditorToolTab.ADD) },
-                    )
-                    DockTabItem(
-                        icon = Icons.Outlined.Edit,
-                        label = "編集",
-                        selected = state.activeTab == EditorToolTab.EDIT,
-                        onClick = { onSelectToolTab(EditorToolTab.EDIT) },
-                    )
-                    DockTabItem(
-                        icon = Icons.Outlined.Palette,
-                        label = "背景・演出",
-                        selected = state.activeTab == EditorToolTab.BACKGROUND,
-                        onClick = { onSelectToolTab(EditorToolTab.BACKGROUND) },
-                    )
-                    DockTabItem(
-                        icon = Icons.Outlined.Tune,
-                        label = "自動切替",
-                        selected = state.activeTab == EditorToolTab.RULES,
-                        hasIndicator = matchedRuleIds.isNotEmpty() || state.simulatorEnabled,
-                        onClick = { onSelectToolTab(EditorToolTab.RULES) },
-                    )
-                    DockTabItem(
-                        icon = Icons.Outlined.Layers,
-                        label = "重なり順",
-                        selected = state.activeTab == EditorToolTab.LAYERS,
-                        onClick = { onSelectToolTab(EditorToolTab.LAYERS) },
-                    )
+                    DockTabItem(Icons.Outlined.Palette, "背景", state.activeTab == EditorToolTab.BACKGROUND) {
+                        onSelectToolTab(EditorToolTab.BACKGROUND)
+                    }
+                    DockTabItem(Icons.Outlined.AddBox, "パーツ追加", state.activeTab == EditorToolTab.ADD) {
+                        onSelectToolTab(EditorToolTab.ADD)
+                    }
+                    DockTabItem(Icons.Outlined.Edit, "見た目", state.activeTab == EditorToolTab.EDIT) {
+                        onSelectToolTab(EditorToolTab.EDIT)
+                    }
+                    Box {
+                        DockTabItem(
+                            icon = Icons.Rounded.MoreVert,
+                            label = "その他",
+                            selected = state.activeTab == EditorToolTab.RULES || state.activeTab == EditorToolTab.LAYERS,
+                            hasIndicator = matchedRuleIds.isNotEmpty() || state.simulatorEnabled,
+                        ) { moreExpanded = true }
+                        DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (state.showSafeAreaGuides) "ガイドを隠す" else "ガイドを表示") },
+                                leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onToggleSafeAreaGuides()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("条件で自動切替") },
+                                leadingIcon = { Icon(Icons.Outlined.Tune, null) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onSelectToolTab(EditorToolTab.RULES)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("パーツの重なり順") },
+                                leadingIcon = { Icon(Icons.Outlined.Layers, null) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onSelectToolTab(EditorToolTab.LAYERS)
+                                },
+                            )
+                        }
+                    }
                 }
+            } else {
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
     }
@@ -778,10 +748,10 @@ fun EditorScreen(
                 TextButton(
                     onClick = {
                         showUnsavedDialog = false
-                        onSaveAndExit()
+                        onSave()
                     },
                 ) {
-                    Text("保存して戻る")
+                    Text(saveLabel)
                 }
             },
             dismissButton = {
@@ -822,7 +792,6 @@ private fun InteractiveCanvasStage(
     interactionProvider: () -> SceneInteraction,
     liveSeconds: Boolean,
     previewMode: Boolean,
-    onTogglePreview: () -> Unit,
     onPreviewTouch: (Float, Float, String?) -> Unit,
     showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
@@ -976,54 +945,6 @@ private fun InteractiveCanvasStage(
             }
         }
 
-            Surface(
-                onClick = onTogglePreview,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                shape = RoundedCornerShape(99.dp),
-                color = if (previewMode) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    Color.Black.copy(alpha = 0.62f)
-                },
-                contentColor = if (previewMode) MaterialTheme.colorScheme.onPrimary else Color.White,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .padding(start = 10.dp, end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = if (previewMode) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (previewMode) "編集にもどる" else "ためす",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-
-            if (state.selectedElementId == null && !previewMode) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp, start = 12.dp, end = 12.dp),
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color.Black.copy(alpha = 0.58f),
-                ) {
-                    Text(
-                        text = "ドラッグで移動・2本指で拡大/回転",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
         }
     }
 }
@@ -1170,10 +1091,10 @@ private fun AddElementPanel(
             QuickAddTile(Icons.Outlined.AddBox, "角丸四角") {
                 onAddShape(ShapeType.RECTANGLE)
             }
-            QuickAddTile(Icons.Outlined.AddBox, "サークル") {
+            QuickAddTile(Icons.Outlined.AddBox, "円") {
                 onAddShape(ShapeType.CIRCLE)
             }
-            QuickAddTile(Icons.Outlined.AddBox, "ピル型") {
+            QuickAddTile(Icons.Outlined.AddBox, "カプセル形") {
                 onAddShape(ShapeType.PILL)
             }
             QuickAddTile(Icons.Outlined.ChangeHistory, "三角") { onAddShape(ShapeType.TRIANGLE) }
@@ -1208,7 +1129,7 @@ private fun QuickAddTile(
     ) {
         Column(
             modifier = Modifier
-                .width(86.dp)
+                .widthIn(min = 86.dp)
                 .padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2047,7 +1968,7 @@ private fun LayersPanel(
 ) {
     if (elements.isEmpty()) {
         Text(
-            text = "パーツがありません。「追加」タブからパーツを追加してください。",
+            text = "パーツがありません。「パーツ追加」タブからパーツを追加してください。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
