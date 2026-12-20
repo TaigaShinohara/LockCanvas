@@ -1,6 +1,9 @@
 package com.lockcanvas.app.ui.screens
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -30,22 +35,10 @@ import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
-import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.isFullBackground
 import java.text.DateFormat
 import java.util.Date
-
-internal data class CaptionChange(val before: String?, val after: String?)
-
-internal fun captionChanges(before: CanvasDesign, after: CanvasDesign): List<CaptionChange> {
-    val original = before.elements.filterIsInstance<TextElement>().associate { it.id to it.text }
-    val replacement = after.elements.filterIsInstance<TextElement>().associate { it.id to it.text }
-    return (original.keys + replacement.keys).mapNotNull { id ->
-        val old = original[id]
-        val new = replacement[id]
-        if (old == new) null else CaptionChange(old, new)
-    }
-}
+import java.text.NumberFormat
 
 @Composable
 internal fun DesignComparison(
@@ -79,19 +72,15 @@ internal fun DesignComparison(
             FilterChip(!showAfter, { showAfter = false }, { Text(beforeLabel) }, modifier = Modifier.weight(1f))
             FilterChip(showAfter, { showAfter = true }, { Text(afterLabel) }, modifier = Modifier.weight(1f))
         }
-        val details: @Composable () -> Unit = {
+        val savedAt: @Composable () -> Unit = {
             if (active.updatedAtEpochMs > 0L) {
                 val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
                     .format(Date(active.updatedAtEpochMs))
                 Text("保存日時　$time", style = MaterialTheme.typography.bodySmall)
             }
-            if (captions.isNotEmpty()) {
-                Text("文字の変更", style = MaterialTheme.typography.labelLarge)
-                captions.forEach { change ->
-                    val value = if (showAfter) change.after else change.before
-                    Text(value?.let { "「$it」" } ?: "（なし）", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
+        }
+        val details: @Composable () -> Unit = {
+            captions.forEach { change -> CaptionChangeDetails(change, showAfter) }
         }
         val compact = LocalConfiguration.current.screenHeightDp / LocalDensity.current.fontScale < 470
         if (compact) {
@@ -103,7 +92,10 @@ internal fun DesignComparison(
                     details()
                 }
             }
+            savedAt()
         } else {
+            savedAt()
+            if (captions.isNotEmpty()) Text("文字の変更", style = MaterialTheme.typography.labelLarge)
             details()
             Canvas(
                 Modifier.align(Alignment.CenterHorizontally).heightIn(min = 220.dp, max = 260.dp)
@@ -111,6 +103,89 @@ internal fun DesignComparison(
             ) { drawDesign(active) }
         }
     }
+}
+
+@Composable
+private fun CaptionChangeDetails(change: CaptionChange, showAfter: Boolean) {
+    val before = change.before
+    val after = change.after
+    val selected = if (showAfter) after else before
+    val label = selected?.text?.ifBlank { "空の文字" }
+    if (before == null || after == null) {
+        val sample = before ?: after ?: return
+        Text(
+            if (selected != null) "「$label」・${captionArea(sample)}"
+            else "「${sample.text.ifBlank { "空の文字" }}」・なし",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        return
+    }
+    Text(
+        "「$label」・${captionArea(if (showAfter) after else before)}",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    if (before.colorArgb != after.colorArgb) {
+        CaptionColorChange("文字色", before.colorArgb, after.colorArgb)
+    }
+    if (before.gradientColorArgb != after.gradientColorArgb) {
+        CaptionColorChange(
+            "グラデーション",
+            before.gradientColorArgb.takeUnless { it == 0L },
+            after.gradientColorArgb.takeUnless { it == 0L },
+        )
+    }
+    val beforeSize = before.fontSizeSp * before.scale
+    val afterSize = after.fontSizeSp * after.scale
+    if (beforeSize != afterSize) {
+        val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+        Text("大きさ　${format.format(beforeSize)} → ${format.format(afterSize)}")
+    }
+    if (before.xFraction != after.xFraction || before.yFraction != after.yFraction) {
+        val from = captionArea(before)
+        val to = captionArea(after)
+        Text(
+            if (from == to) "位置　${captionPosition(before)} → ${captionPosition(after)}"
+            else "位置　$from → $to",
+        )
+    }
+    if (before.visible != after.visible) {
+        Text(if (after.visible) "表示状態　非表示 → 表示" else "表示状態　表示 → 非表示")
+    }
+    val otherChanges = listOfNotNull(
+        "書体".takeIf { before.font != after.font || before.bold != after.bold },
+        "文字間隔".takeIf { before.letterSpacing != after.letterSpacing },
+        "傾き".takeIf { before.rotationDegrees != after.rotationDegrees },
+        "透明度".takeIf { before.alpha != after.alpha },
+        "重なり順".takeIf { before.zIndex != after.zIndex },
+        "動き・発光".takeIf { before.fx != after.fx || before.glowDp != after.glowDp },
+        "文字の自動更新".takeIf { before.dynamicTemplate != after.dynamicTemplate },
+    )
+    if (otherChanges.isNotEmpty()) Text("${otherChanges.joinToString("・")}が変わります")
+}
+
+@Composable
+private fun CaptionColorChange(label: String, before: Long?, after: Long?) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CaptionColor(before)
+            Text("→")
+            CaptionColor(after)
+        }
+    }
+}
+
+@Composable
+private fun CaptionColor(color: Long?) {
+    if (color != null) {
+        val shape = RoundedCornerShape(3.dp)
+        Box(Modifier.size(14.dp).background(Color(color), shape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape))
+    }
+    Text(color?.let(::captionColorName) ?: "なし", style = MaterialTheme.typography.bodySmall)
 }
 
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComparisonDesign(

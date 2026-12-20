@@ -12,6 +12,7 @@ import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.screens.CaptionChange
 import com.lockcanvas.app.ui.screens.captionChanges
+import com.lockcanvas.app.ui.screens.captionTargets
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
@@ -29,12 +30,34 @@ class SafeEditingTest {
     private val preset = PresetDesigns.defaultDesign()
 
     @Test
+    fun sameCaptionCanBeIdentifiedEvenWhenPositionsOverlap() {
+        val top = TextElement(id = "top", text = "MOON", yFraction = .3f)
+        val bottom = top.copy(id = "bottom", yFraction = .65f)
+        val overlap = bottom.copy(id = "overlap")
+        val targets = captionTargets(listOf(top, bottom, overlap))
+        assertEquals(listOf("上", "下・1件目", "下・2件目"), targets.map { it.location })
+        assertEquals(listOf("top", "bottom", "overlap"), targets.map { it.element.id })
+    }
+
+    @Test
+    fun compareRetainsAppearanceChangesWithIdenticalWordingAndPhoto() {
+        val text = TextElement(id = "text", text = "MOON")
+        val photo = ImageElement(id = "photo")
+        val before = CanvasDesign("a", "作品", elements = listOf(photo, text))
+        val revised = text.copy(colorArgb = 0xFFC084FC, fontSizeSp = 29f, yFraction = .63f)
+        val after = before.copy(elements = listOf(photo, revised))
+        assertEquals(listOf(CaptionChange(text, revised)), captionChanges(before, after))
+        assertEquals(listOf(CaptionChange(revised, text)), captionChanges(after, before))
+        assertTrue(captionChanges(before, before).isEmpty())
+    }
+
+    @Test
     fun compareShowsChangedTextEvenWhenBothVersionsUseTheSamePhoto() {
         val photo = ImageElement(id = "photo", uriString = "file:///image.webp")
         val current = CanvasDesign("a", "作品", elements = listOf(photo, TextElement(id = "caption", text = "MOON")))
         val revised = current.copy(elements = listOf(photo, TextElement(id = "caption", text = "MOONLIGHT")))
-        assertEquals(listOf(CaptionChange("MOON", "MOONLIGHT")), captionChanges(current, revised))
-        assertEquals(listOf(CaptionChange("MOONLIGHT", "MOON")), captionChanges(revised, current))
+        assertEquals(listOf(CaptionChange(current.elements[1] as TextElement, revised.elements[1] as TextElement)), captionChanges(current, revised))
+        assertEquals(listOf(CaptionChange(revised.elements[1] as TextElement, current.elements[1] as TextElement)), captionChanges(revised, current))
     }
 
     @Test
