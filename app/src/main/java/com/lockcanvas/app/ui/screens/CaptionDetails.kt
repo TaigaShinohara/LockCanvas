@@ -7,7 +7,10 @@ import kotlin.math.roundToInt
 internal data class CaptionTarget(val element: TextElement, val label: String, val location: String)
 
 internal fun captionTargets(elements: List<TextElement>): List<CaptionTarget> {
-    val targets = elements.map { element ->
+    // The renderer paints higher layers (and later elements on ties) in front.
+    val targets = elements.asReversed().sortedWith(
+        compareBy<TextElement> { it.yFraction }.thenBy { it.xFraction }.thenByDescending { it.zIndex },
+    ).map { element ->
         val text = element.text.lineSequence().joinToString(" ").trim().ifEmpty { "空の文字" }
         val label = if (text.length > 20) text.take(19) + "…" else text
         CaptionTarget(element, label, captionArea(element))
@@ -15,9 +18,30 @@ internal fun captionTargets(elements: List<TextElement>): List<CaptionTarget> {
     val groups = targets.groupBy { it.label to it.location }
     return targets.map { target ->
         val group = groups.getValue(target.label to target.location)
-        if (group.size == 1) target else target.copy(
-            location = "${target.location}・${group.indexOf(target) + 1}件目",
+        if (group.size == 1) return@map target
+        val element = target.element
+        val rows = group.map { it.element.yFraction }.distinct()
+        val row = group.filter { it.element.yFraction == element.yFraction }
+        val columns = row.map { it.element.xFraction }.distinct()
+        val stack = row.filter { it.element.xFraction == element.xFraction }
+        val hints = listOfNotNull(
+            when (rows.size) {
+                1 -> null
+                2 -> if (element.yFraction == rows.first()) "上側" else "下側"
+                else -> "上から${rows.indexOf(element.yFraction) + 1}段目"
+            },
+            when (columns.size) {
+                1 -> null
+                2 -> if (element.xFraction == columns.first()) "左側" else "右側"
+                else -> "左から${columns.indexOf(element.xFraction) + 1}番目"
+            },
+            when (stack.size) {
+                1 -> null
+                2 -> if (target == stack.first()) "手前" else "奥"
+                else -> "手前から${stack.indexOf(target) + 1}番目"
+            },
         )
+        target.copy(location = target.location + "の" + hints.joinToString("・"))
     }
 }
 
@@ -33,6 +57,32 @@ internal fun captionChanges(before: CanvasDesign, after: CanvasDesign): List<Cap
     }
 }
 
+internal fun CaptionChange.kinds(): List<String> {
+    if (before == null) return listOf("追加")
+    if (after == null) return listOf("削除")
+    return buildList {
+        if (before.text != after.text) add("文章")
+        if (before.colorArgb != after.colorArgb || before.gradientColorArgb != after.gradientColorArgb) add("色")
+        if (before.fontSizeSp * before.scale != after.fontSizeSp * after.scale) add("大きさ")
+        if (before.xFraction != after.xFraction || before.yFraction != after.yFraction) add("位置")
+        if (before.visible != after.visible) add("表示状態")
+        if (otherChanges().isNotEmpty() || isEmpty()) add("書式など")
+    }
+}
+
+internal fun CaptionChange.otherChanges(): List<String> {
+    if (before == null || after == null) return emptyList()
+    return listOfNotNull(
+        "書体".takeIf { before.font != after.font || before.bold != after.bold },
+        "文字間隔".takeIf { before.letterSpacing != after.letterSpacing },
+        "傾き".takeIf { before.rotationDegrees != after.rotationDegrees },
+        "透明度".takeIf { before.alpha != after.alpha },
+        "重なり順".takeIf { before.zIndex != after.zIndex },
+        "動き・発光".takeIf { before.fx != after.fx || before.glowDp != after.glowDp },
+        "文字の自動更新".takeIf { before.dynamicTemplate != after.dynamicTemplate },
+    )
+}
+
 internal fun captionArea(element: TextElement): String {
     val row = when {
         element.yFraction < .43f -> "上"
@@ -44,7 +94,7 @@ internal fun captionArea(element: TextElement): String {
         element.xFraction > .62f -> "右"
         else -> ""
     }
-    return (row + column).ifEmpty { "中央" }
+    return (column + row).ifEmpty { "中央" }
 }
 
 internal fun captionPosition(element: TextElement): String =

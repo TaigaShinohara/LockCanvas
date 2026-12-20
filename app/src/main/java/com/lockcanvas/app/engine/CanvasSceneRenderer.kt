@@ -309,6 +309,8 @@ class CanvasSceneRenderer(
         height: Int,
         design: CanvasDesign,
         snapshot: DynamicDataSnapshot,
+        editing: Boolean = false,
+        selectedId: String? = null,
     ): CanvasElement? {
         if (width <= 0 || height <= 0) return null
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
@@ -317,6 +319,9 @@ class CanvasSceneRenderer(
             .filter { it.visible }
             .sortedByDescending { it.zIndex }
 
+        // Two small captions may share a touch target. Only disambiguate in the editor.
+        var nearest: TextElement? = null
+        var distance = Float.MAX_VALUE
         val minHitHalf = 22f * unitScale
         for (element in sortedDesc) {
             val cx = element.xFraction * width
@@ -334,10 +339,15 @@ class CanvasSceneRenderer(
             val halfW = maxOf(bounds.width() / 2f, minHitHalf)
             val halfH = maxOf(bounds.height() / 2f, minHitHalf)
             if (localX in -halfW..halfW && localY in -halfH..halfH) {
-                return element
+                if (!editing || element !is TextElement) return nearest ?: element
+                val squared = dx * dx + dy * dy
+                if (squared < distance || (squared == distance && element.id == selectedId)) {
+                    nearest = element
+                    distance = squared
+                }
             }
         }
-        return null
+        return nearest
     }
 
     private var showMissingImagePlaceholder = true
