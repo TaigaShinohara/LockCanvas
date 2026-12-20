@@ -108,6 +108,7 @@ class CanvasSceneRenderer(
         interaction: SceneInteraction = SceneInteraction.NONE,
         /** The editor shows a labelled box for a lost photo; the lock screen draws nothing instead. */
         showMissingImagePlaceholder: Boolean = true,
+        surface: WallpaperSurface = WallpaperSurface.ORIGINAL,
     ) {
         if (width <= 0 || height <= 0) return
         this.showMissingImagePlaceholder = showMissingImagePlaceholder
@@ -129,8 +130,13 @@ class CanvasSceneRenderer(
                 canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
             )
         }
+        val fit = placement(surface, sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
             canvas.save()
+            if (!element.isBackdrop()) {
+                canvas.translate(fit.dx, fit.dy)
+                canvas.scale(fit.scale, fit.scale)
+            }
             val cx = element.xFraction * width
             val cy = element.yFraction * height
             // Gyro parallax: background layers (zIndex < 0) drift against the
@@ -212,7 +218,7 @@ class CanvasSceneRenderer(
         )
 
         if (snapshot.isCharging && showChargingAnimation) {
-            drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec)
+            drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec, surface)
         }
 
         if (showSafeAreaGuides) {
@@ -234,6 +240,7 @@ class CanvasSceneRenderer(
         unitScale: Float,
         snapshot: DynamicDataSnapshot,
         animationTimeSec: Float,
+        surface: WallpaperSurface,
     ) {
         // Veil over the design.
         fxPaint.shader = null
@@ -241,9 +248,9 @@ class CanvasSceneRenderer(
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fxPaint)
 
         val centerX = width * 0.5f
-        val centerY = height * 0.44f
+        val centerY = height * (surface.top + surface.bottom) / 2f
         val pulse = 0.5f + 0.5f * sin(animationTimeSec * 2.2f)
-        val radius = width * 0.30f * (1f + 0.02f * pulse)
+        val radius = min(width * .30f, height * (surface.bottom - surface.top) * .39f) * (1f + 0.02f * pulse)
 
         // Rising bubbles behind the ring.
         val bubbleCount = 14
@@ -302,6 +309,30 @@ class CanvasSceneRenderer(
         canvas.drawText("充電中", centerX, centerY + 30f * unitScale, textPaint)
     }
 
+    private fun CanvasElement.isBackdrop() =
+        this is ImageElement && widthFraction >= 1f && heightFraction >= 1f
+
+    private fun placement(
+        surface: WallpaperSurface, elements: List<CanvasElement>, width: Int, height: Int,
+        unit: Float, snapshot: DynamicDataSnapshot,
+    ): Placement {
+        if (surface == WallpaperSurface.ORIGINAL) return Placement()
+        val group = RectF()
+        for (item in elements) {
+            if (item.isBackdrop()) continue
+            val rect = measureElementLocalBounds(item, width, height, unit, snapshot)
+            val radians = Math.toRadians(item.rotationDegrees.toDouble())
+            val c = kotlin.math.abs(cos(radians)).toFloat()
+            val s = kotlin.math.abs(sin(radians)).toFloat()
+            val x = item.xFraction * width
+            val y = item.yFraction * height
+            val rx = (rect.width() * c + rect.height() * s) * item.scale / 2
+            val ry = (rect.height() * c + rect.width() * s) * item.scale / 2
+            group.union(x - rx, y - ry, x + rx, y + ry)
+        }
+        return surface.fit(width.toFloat(), height.toFloat(), group.left, group.top, group.right, group.bottom)
+    }
+
     fun hitTestElement(
         touchX: Float,
         touchY: Float,
@@ -311,6 +342,7 @@ class CanvasSceneRenderer(
         snapshot: DynamicDataSnapshot,
         editing: Boolean = false,
         selectedId: String? = null,
+        surface: WallpaperSurface = WallpaperSurface.ORIGINAL,
     ): CanvasElement? {
         if (width <= 0 || height <= 0) return null
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
@@ -322,12 +354,13 @@ class CanvasSceneRenderer(
         // Two small captions may share a touch target. Only disambiguate in the editor.
         var nearest: TextElement? = null
         var distance = Float.MAX_VALUE
+        val fit = placement(surface, sortedDesc, width, height, unitScale, snapshot)
         val minHitHalf = 22f * unitScale
         for (element in sortedDesc) {
             val cx = element.xFraction * width
             val cy = element.yFraction * height
-            val dx = touchX - cx
-            val dy = touchY - cy
+            val dx = (if (element.isBackdrop()) touchX else (touchX - fit.dx) / fit.scale) - cx
+            val dy = (if (element.isBackdrop()) touchY else (touchY - fit.dy) / fit.scale) - cy
             val rad = -element.rotationDegrees * (PI / 180.0)
             val cosR = cos(rad).toFloat()
             val sinR = sin(rad).toFloat()
@@ -547,9 +580,35 @@ class CanvasSceneRenderer(
     }
 
     private fun configureTextPaint(element: TextElement, unitScale: Float) {
-        textPaint.textSize = (element.fontSizeSp * unitScale).coerceAtLeast(6f)
+        textPaint.textSize = (element.fontSizeSp * unitScale).coerceAtLeast(1f)
         textPaint.typeface = typefaceFor(element.font, element.bold)
         textPaint.letterSpacing = element.letterSpacing.coerceIn(-0.1f, 1f)
+    }
+
+    // Wrap only on grapheme boundaries so a joined emoji stays intact. The text
+    // stored in the design retains the original line breaks for editing and undo.
+    private fun captionLines(text: String, unit: Float): List<String> {
+        val limit = 350f * unit
+        return text.split('\n').flatMap { line ->
+            if (textPaint.measureText(line) <= limit) return@flatMap listOf(line)
+            val boundaries = android.icu.text.BreakIterator.getCharacterInstance()
+            boundaries.setText(line)
+            buildList {
+                var start = 0
+                while (start < line.length) {
+                    val count = textPaint.breakText(line, start, line.length, true, limit, null)
+                    val end = start + count
+                    val split = when {
+                        end == line.length -> end
+                        count == 0 -> boundaries.following(start)
+                        boundaries.isBoundary(end) -> end
+                        else -> boundaries.preceding(end).takeIf { it > start } ?: boundaries.following(start)
+                    }
+                    add(line.substring(start, split))
+                    start = split
+                }
+            }
+        }
     }
 
     private fun drawText(
@@ -563,11 +622,11 @@ class CanvasSceneRenderer(
         } else {
             element.text
         }
-        val lines = resolvedText.split('\n')
         val alphaFactor = element.alpha.coerceIn(0f, 1f)
 
         textPaint.color = applyAlpha(element.colorArgb.toInt(), alphaFactor)
         configureTextPaint(element, unitScale)
+        val lines = captionLines(resolvedText, unitScale)
         if (element.glowDp > 0f) {
             textPaint.setShadowLayer(
                 element.glowDp * unitScale,
@@ -587,7 +646,7 @@ class CanvasSceneRenderer(
         var remaining = if (frameTextReveal >= 1f) {
             Int.MAX_VALUE
         } else {
-            (resolvedText.length * frameTextReveal).toInt()
+            (lines.sumOf { it.length } * frameTextReveal).toInt()
         }
 
         val fm = textPaint.fontMetrics
@@ -616,7 +675,7 @@ class CanvasSceneRenderer(
                 canvas.drawText(line, 0, remaining, -lw / 2f, baselineY, textPaint)
                 textPaint.textAlign = Paint.Align.CENTER
             }
-            remaining = (remaining - line.length - 1).coerceAtLeast(0)
+            remaining = (remaining - line.length).coerceAtLeast(0)
             baselineY += lineHeight
         }
         textPaint.clearShadowLayer()
@@ -993,7 +1052,7 @@ class CanvasSceneRenderer(
                 element.text
             }
             configureTextPaint(element, unitScale)
-            val lines = resolved.split('\n')
+            val lines = captionLines(resolved, unitScale)
             val maxW = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
             val fm = textPaint.fontMetrics
             textPaint.letterSpacing = 0f

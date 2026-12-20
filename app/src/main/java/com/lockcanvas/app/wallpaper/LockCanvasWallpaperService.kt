@@ -1,5 +1,6 @@
 package com.lockcanvas.app.wallpaper
 
+import android.app.KeyguardManager
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
@@ -27,14 +28,15 @@ import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.engine.SceneAnimation
 import com.lockcanvas.app.engine.SceneInteraction
 import com.lockcanvas.app.engine.TouchPoint
-import com.lockcanvas.app.model.ElementFx
-import com.lockcanvas.app.model.TapReaction
-import com.lockcanvas.app.model.TouchEffect
+import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.ElementFx
 import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.RuleCondition
+import com.lockcanvas.app.model.TapReaction
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.model.TouchEffect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +53,12 @@ class LockCanvasWallpaperService : WallpaperService() {
     inner class LockCanvasEngine : Engine() {
 
         private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val keyguard = getSystemService(KeyguardManager::class.java)
+        private var surfaceMode = WallpaperSurface.LOCK
+        private fun updateSurfaceMode() {
+            surfaceMode = if (isPreview || keyguard?.isKeyguardLocked == true) WallpaperSurface.LOCK else WallpaperSurface.HOME
+        }
+
         private val renderer = CanvasSceneRenderer(applicationContext)
         private val repository: DesignRepository by lazy {
             DesignRepository.getInstance(applicationContext)
@@ -131,6 +139,7 @@ class LockCanvasWallpaperService : WallpaperService() {
         private val systemStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 val action = intent?.action ?: return
+                updateSurfaceMode()
                 when (action) {
                     Intent.ACTION_BATTERY_CHANGED -> {
                         batteryState = BatteryStateParser.parseIntent(intent, fallback = batteryState)
@@ -239,6 +248,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             engineVisible = visible
             if (visible) {
+                updateSurfaceMode()
                 markWake()
                 registerReceiversIfNeeded()
                 syncTilt()
@@ -287,6 +297,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                     recordTouch(x, y, now)
                     if (design.elements.any { it.fx.tap != TapReaction.NONE }) {
                         val hit = renderer.hitTestElement(
+                            surface = surfaceMode,
                             touchX = event.x,
                             touchY = event.y,
                             width = surfaceWidth,
@@ -416,6 +427,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_TIME_CHANGED)
                 addAction(Intent.ACTION_TIMEZONE_CHANGED)
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -631,6 +643,7 @@ class LockCanvasWallpaperService : WallpaperService() {
 
             try {
                 renderer.drawScene(
+                    surface = surfaceMode,
                     canvas = canvas,
                     width = surfaceWidth,
                     height = surfaceHeight,

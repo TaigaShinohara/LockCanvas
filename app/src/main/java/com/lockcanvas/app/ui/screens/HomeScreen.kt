@@ -1,5 +1,7 @@
 package com.lockcanvas.app.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,31 +14,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.lockcanvas.app.model.PresetDesigns
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.FilledTonalButton
-import com.lockcanvas.app.data.SavedVersion
-import androidx.compose.material3.Button
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
@@ -46,11 +41,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,9 +61,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,16 +74,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lockcanvas.app.data.SavedVersion
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.SceneAnimation
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.withFrameNanos
+import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.AnimationStyle
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.PresetDesigns
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,7 +137,7 @@ fun HomeScreen(
         var startNanos = -1L
         var lastNanos = 0L
         while (true) {
-            withFrameNanos { frameNanos ->
+            withInfiniteAnimationFrameNanos { frameNanos ->
                 if (startNanos < 0L) startNanos = frameNanos
                 if (frameNanos - lastNanos >= 32_000_000L) {
                     lastNanos = frameNanos
@@ -195,7 +196,7 @@ fun HomeScreen(
     }
     if (preview != null) {
         BackHandler { if (!saving) onBack() }
-        var showClock by rememberSaveable(preview.id) { mutableStateOf(true) }
+        var mode by rememberSaveable(preview.id) { mutableStateOf(WallpaperSurface.LOCK) }
         val applied = isWallpaperActive && preview.id == activeDesignId
         val retry = !isWallpaperActive && preview.id == pendingId
         var confirmFirstWallpaper by rememberSaveable(preview.id) { mutableStateOf(false) }
@@ -239,12 +240,12 @@ fun HomeScreen(
                 artwork = {
                     Canvas(
                         Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(RoundedCornerShape(24.dp))
-                            .lockScreenExample(showClock, snapshot.timeText),
+                            .surfaceExample(mode, snapshot.timeText),
                     ) {
                         drawIntoCanvas { canvas ->
                             thumbnailRenderer.drawScene(
                                 canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
-                                design = preview, snapshot = snapshot.withLiveSeconds(),
+                                design = preview, snapshot = snapshot.withLiveSeconds(), surface = mode,
                                 animationTimeSec = clock.floatValue + 1.2f, selectedElementId = null,
                                 showSafeAreaGuides = false, showChargingAnimation = chargingAnimationEnabled,
                             )
@@ -253,7 +254,7 @@ fun HomeScreen(
                     SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
                 },
             ) {
-                ClockExampleToggle(showClock) { showClock = !showClock }
+                SurfacePicker(mode) { mode = it }
                 Text(
                     if (applied) "ロック画面に設定済み" else wallpaperHint(homeActive, isWallpaperActive),
                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
