@@ -10,6 +10,7 @@ import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.ui.screens.kinds
 import com.lockcanvas.app.ui.screens.CaptionChange
 import com.lockcanvas.app.ui.screens.captionChanges
 import com.lockcanvas.app.ui.screens.captionTargets
@@ -30,13 +31,38 @@ class SafeEditingTest {
     private val preset = PresetDesigns.defaultDesign()
 
     @Test
+    fun nearbyCaptionsFollowScreenOrderEvenWhenAddedBottomFirst() {
+        val bottom = TextElement(id = "b", text = "MOON", yFraction = .52f)
+        val top = bottom.copy(id = "a", yFraction = .48f)
+        val targets = captionTargets(listOf(bottom, top))
+        assertEquals(listOf("a", "b"), targets.map { it.element.id })
+        assertEquals(listOf("中央の上側", "中央の下側"), targets.map { it.location })
+        val right = top.copy(id = "right", xFraction = .56f)
+        assertEquals(listOf("中央の左側", "中央の右側"), captionTargets(listOf(right, top)).map { it.location })
+        val front = top.copy(id = "front", zIndex = 12)
+        assertEquals("front", captionTargets(listOf(front, top)).first().element.id)
+    }
+
+    @Test
+    fun summaryCoversAllChangesInBothDirections() {
+        val first = TextElement(id = "a", text = "MOON")
+        val moved = first.copy(colorArgb = 0xFF00F5D4, fontSizeSp = 10f, xFraction = .8f, yFraction = .8f)
+        assertEquals("右下", captionTargets(listOf(moved)).single().location)
+        val kinds = listOf("色", "大きさ", "位置")
+        assertEquals(kinds, CaptionChange(first, moved).kinds())
+        assertEquals(kinds, CaptionChange(moved, first).kinds())
+        assertEquals(listOf("追加"), CaptionChange(null, first).kinds())
+        assertEquals(listOf("削除"), CaptionChange(first, null).kinds())
+    }
+
+    @Test
     fun sameCaptionCanBeIdentifiedEvenWhenPositionsOverlap() {
         val top = TextElement(id = "top", text = "MOON", yFraction = .3f)
         val bottom = top.copy(id = "bottom", yFraction = .65f)
         val overlap = bottom.copy(id = "overlap")
         val targets = captionTargets(listOf(top, bottom, overlap))
-        assertEquals(listOf("上", "下・1件目", "下・2件目"), targets.map { it.location })
-        assertEquals(listOf("top", "bottom", "overlap"), targets.map { it.element.id })
+        assertEquals(listOf("上", "下の手前", "下の奥"), targets.map { it.location })
+        assertEquals(listOf("top", "overlap", "bottom"), targets.map { it.element.id })
     }
 
     @Test

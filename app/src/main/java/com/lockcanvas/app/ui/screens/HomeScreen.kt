@@ -174,31 +174,24 @@ fun HomeScreen(
         } else ""
         val version = previousVersion
         val undoRestore = version?.undoRestore ?: (target.id in restoredIds)
-        AlertDialog(
+        ComparisonDialog(
             onDismissRequest = { restoreTarget = null },
-            title = { Text(if (undoRestore) "復元を取り消しますか？" else "前の保存内容に戻しますか？") },
-            text = {
-                if (version != null) {
-                    DesignComparison(
-                        target, version.design, "現在", "戻り先",
-                        listOf(effect, "戻せる保存は直前の1回分です。").filter { it.isNotEmpty() }.joinToString(" "),
-                    ) {
-                        drawComparisonDesign(thumbnailRenderer, it, snapshot)
-                    }
-                } else {
-                    Text(if (versionLoaded) "戻せる保存内容が見つかりません" else "保存内容を読み込み中")
-                }
+            title = if (undoRestore) "復元を取り消しますか？" else "前の保存内容に戻しますか？",
+            confirmLabel = if (undoRestore) "復元を取り消す" else "前の保存を復元",
+            enabled = !saving && version != null,
+            onConfirm = {
+                version?.let(onRestore)
+                restoreTarget = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    version?.let(onRestore)
-                    restoreTarget = null
-                }, enabled = !saving && version != null) {
-                    Text(if (undoRestore) "復元を取り消す" else "前の保存を復元")
+        ) {
+            if (version != null) {
+                DesignComparison(target, version.design, "現在", "戻り先", "「${target.name}」$effect") {
+                    drawComparisonDesign(thumbnailRenderer, it, snapshot)
                 }
-            },
-            dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("キャンセル") } },
-        )
+            } else {
+                Text(if (versionLoaded) "戻せる保存内容が見つかりません" else "保存内容を読み込み中")
+            }
+        }
     }
     if (preview != null) {
         BackHandler { if (!saving) onBack() }

@@ -352,6 +352,7 @@ fun EditorScreen(
     var showClock by rememberSaveable { mutableStateOf(true) }
     var textDialogOpen by rememberSaveable { mutableStateOf(false) }
     var editedTextId by rememberSaveable { mutableStateOf<String?>(null) }
+    var zoomOpen by remember { mutableStateOf(false) }
     var textMenuOpen by remember { mutableStateOf(false) }
     val textElements = state.design.elements.filterIsInstance<TextElement>()
     fun openTextDialog(id: String? = null) {
@@ -516,6 +517,10 @@ fun EditorScreen(
                     onEndGesture = onEndGesture,
                 )
 
+                TextButton(
+                    onClick = { zoomOpen = true },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) { Text("拡大") }
                 if (state.simulatorEnabled) {
                     Surface(
                         modifier = Modifier
@@ -726,19 +731,36 @@ fun EditorScreen(
                             )
                             captionTargets(textElements).forEach { target ->
                                 val element = target.element
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text("「${target.label}」を編集", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(target.location, style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    Modifier.width(266.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val highlighted = remember(state.design, element.id) {
+                                        state.design.copy(elements = state.design.elements.map {
+                                            if (it is TextElement && it.id != element.id) it.copy(alpha = it.alpha * .18f) else it
+                                        })
+                                    }
+                                    DesignThumbnail(106.dp, element) {
+                                        drawComparisonDesign(renderer, highlighted, effectiveSnapshot, element.id)
+                                    }
+                                    Column(
+                                        Modifier.weight(1f).clickable {
+                                            textMenuOpen = false
+                                            onInspect(element.id)
+                                            openTextDialog(element.id)
+                                        }.padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                                    ) {
+                                        Text(target.location, style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary)
+                                        Text("「${target.label}」を編集", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CaptionColor(element.colorArgb)
+                                            Text(" ・ ${(element.fontSizeSp * element.scale).roundToInt()}",
+                                                style = MaterialTheme.typography.bodySmall)
+                                            if (!element.visible) Text(" 非表示", style = MaterialTheme.typography.bodySmall)
                                         }
-                                    },
-                                    onClick = {
-                                        textMenuOpen = false
-                                        onInspect(element.id)
-                                        openTextDialog(element.id)
-                                    },
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -796,6 +818,11 @@ fun EditorScreen(
         }
     }
 
+    if (zoomOpen) {
+        PreviewZoom({ zoomOpen = false }, state.selectedElement as? TextElement) {
+            drawComparisonDesign(renderer, state.design, effectiveSnapshot, state.selectedElementId)
+        }
+    }
     if (textDialogOpen) {
         val editedText = textElements.firstOrNull { it.id == editedTextId }
         val editing = editedTextId != null
@@ -805,7 +832,7 @@ fun EditorScreen(
             onDismissRequest = { textDialogOpen = false },
             title = {
                 val location = captionTargets(textElements).firstOrNull { it.element.id == editedTextId }?.location
-                Text(if (location == null) "文字を追加" else "文字を編集（$location）")
+                Text(if (location == null) "文字を追加" else "文字を編集（$location）", style = MaterialTheme.typography.titleMedium)
             },
             text = {
                 OutlinedTextField(
@@ -854,27 +881,28 @@ fun EditorScreen(
             homeActive && lockActive -> " ホーム画面とロック画面が変わります。"
             lockActive -> " ロック画面が変わります。"
             homeActive -> " ホーム画面が変わります。ロック画面の設定先は次の画面で選びます。"
-            else -> " 次の画面で設定先を選びます。端末によってはホーム画面も変わります。以前の壁紙に戻すには、端末の設定で選び直してください。"
+            else -> " 次に設定先を選択。ホームも変わる場合があります。"
         }
         val affectsWithoutApply = !applyAfterConfirmation && affectsActiveWallpaper && (homeActive || lockActive)
-        val notice = "「${savedDesign.name}」を上書きします。戻せる保存は直前の1回分です。" +
+        val notice = "「${savedDesign.name}」　直前の保存のみ復元できます。" +
             if (affectsWithoutApply) " 使用中の壁紙にも反映されます。" else impact
-        AlertDialog(
+        ComparisonDialog(
             onDismissRequest = { confirmSave = false },
-            title = { Text(if (applyAfterConfirmation) "上書きして壁紙に設定しますか？" else "上書き保存しますか？") },
-            text = {
-                DesignComparison(savedDesign, state.design.copy(updatedAtEpochMs = 0L), "保存済み", "保存後", notice) {
-                    drawComparisonDesign(renderer, it, effectiveSnapshot)
-                }
+            title = if (applyAfterConfirmation) "上書きして壁紙に設定" else "上書き保存しますか？",
+            confirmLabel = if (applyAfterConfirmation) "上書きして設定" else "上書きする",
+            enabled = !saving,
+            onConfirm = {
+                confirmSave = false
+                if (applyAfterConfirmation) onApplyWallpaperClick() else onSave()
             },
-            confirmButton = {
-                TextButton(enabled = !saving, onClick = {
-                    confirmSave = false
-                    if (applyAfterConfirmation) onApplyWallpaperClick() else onSave()
-                }) { Text(if (applyAfterConfirmation) "上書きして設定" else "上書きする") }
-            },
-            dismissButton = { TextButton(onClick = { confirmSave = false }) { Text("キャンセル") } },
-        )
+        ) {
+            val extra = if (applyAfterConfirmation && !homeActive && !lockActive) {
+                "以前の壁紙に戻すには、端末の設定で選び直してください。"
+            } else ""
+            DesignComparison(savedDesign, state.design.copy(updatedAtEpochMs = 0L), "保存済み", "保存後", notice, extra) {
+                drawComparisonDesign(renderer, it, effectiveSnapshot)
+            }
+        }
     }
 
     if (showRenameDialog) {
@@ -1007,6 +1035,8 @@ private fun InteractiveCanvasStage(
                             height = h,
                             design = latestState.design,
                             snapshot = latestSnapshot,
+                            editing = !latestPreviewMode,
+                            selectedId = latestState.selectedElementId,
                         )
                         if (latestPreviewMode) {
                             onPreviewTouch(downPos.x / w, downPos.y / h, hit?.id)

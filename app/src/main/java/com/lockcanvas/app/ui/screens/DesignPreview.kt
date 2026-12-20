@@ -1,0 +1,77 @@
+package com.lockcanvas.app.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.lockcanvas.app.model.TextElement
+
+@Composable
+internal fun PreviewZoom(
+    onClose: () -> Unit,
+    focus: TextElement? = null,
+    draw: DrawScope.() -> Unit,
+) {
+    var zoom by remember { mutableFloatStateOf(if (focus == null) 1f else 3f) }
+    var center by remember { mutableStateOf(Offset(focus?.xFraction ?: .5f, focus?.yFraction ?: .5f)) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { zoom = 1f; center = Offset(.5f, .5f) }) { Text("全体") }
+                TextButton(onClick = { zoom = (zoom + 1f).coerceAtMost(6f) }) { Text("拡大＋") }
+                TextButton(onClick = onClose) { Text("閉じる") }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
+                Canvas(
+                    Modifier.aspectRatio(9f / 19.5f)
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = (.5f - center.x) * size.width * zoom
+                            translationY = (.5f - center.y) * size.height * zoom
+                            clip = true
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, scale, _ ->
+                                zoom = (zoom * scale).coerceIn(1f, 6f)
+                                val edge = .5f / zoom
+                                center = Offset(
+                                    (center.x - pan.x / size.width / zoom).coerceIn(edge, 1f - edge),
+                                    (center.y - pan.y / size.height / zoom).coerceIn(edge, 1f - edge),
+                                )
+                            }
+                        },
+                    onDraw = draw,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DesignThumbnail(
+    height: androidx.compose.ui.unit.Dp,
+    focus: TextElement? = null,
+    draw: DrawScope.() -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Canvas(
+        Modifier.height(height).aspectRatio(9f / 19.5f).clipToBounds()
+            .clickable(onClickLabel = "プレビューを拡大") { expanded = true },
+        onDraw = draw,
+    )
+    if (expanded) PreviewZoom({ expanded = false }, focus, draw)
+}
