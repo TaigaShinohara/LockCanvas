@@ -10,6 +10,8 @@ import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.ImageElement
 import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.ui.screens.CaptionChange
+import com.lockcanvas.app.ui.screens.captionChanges
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
@@ -25,6 +27,15 @@ import org.junit.rules.TemporaryFolder
 class SafeEditingTest {
     @get:Rule val folder = TemporaryFolder()
     private val preset = PresetDesigns.defaultDesign()
+
+    @Test
+    fun compareShowsChangedTextEvenWhenBothVersionsUseTheSamePhoto() {
+        val photo = ImageElement(id = "photo", uriString = "file:///image.webp")
+        val current = CanvasDesign("a", "作品", elements = listOf(photo, TextElement(id = "caption", text = "MOON")))
+        val revised = current.copy(elements = listOf(photo, TextElement(id = "caption", text = "MOONLIGHT")))
+        assertEquals(listOf(CaptionChange("MOON", "MOONLIGHT")), captionChanges(current, revised))
+        assertEquals(listOf(CaptionChange("MOONLIGHT", "MOON")), captionChanges(revised, current))
+    }
 
     @Test
     fun returningToPreviousWallpaperIsPersistentAndChecksBothIds() = runTest {

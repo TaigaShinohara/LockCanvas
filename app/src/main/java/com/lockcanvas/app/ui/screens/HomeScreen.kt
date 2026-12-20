@@ -178,31 +178,15 @@ fun HomeScreen(
             onDismissRequest = { restoreTarget = null },
             title = { Text(if (undoRestore) "復元を取り消しますか？" else "前の保存内容に戻しますか？") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (version != null) {
-                        val design = version.design
-                        Text("戻り先　${design.name}")
-                        if (design.updatedAtEpochMs > 0L) {
-                            val savedAt = java.text.DateFormat.getDateTimeInstance(
-                                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT,
-                            ).format(java.util.Date(design.updatedAtEpochMs))
-                            Text("保存日時　$savedAt", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Canvas(Modifier.height(152.dp).aspectRatio(9f / 19.5f)
-                            .align(Alignment.CenterHorizontally).clip(RoundedCornerShape(12.dp))) {
-                            drawIntoCanvas { canvas ->
-                                thumbnailRenderer.drawScene(
-                                    canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
-                                    design = design, snapshot = snapshot.withLiveSeconds(), animationTimeSec = 1.2f,
-                                    selectedElementId = null, showSafeAreaGuides = false,
-                                    showChargingAnimation = false,
-                                )
-                            }
-                        }
-                        if (effect.isNotEmpty()) Text(effect)
-                    } else {
-                        Text(if (versionLoaded) "戻せる保存内容が見つかりません" else "保存内容を読み込み中")
+                if (version != null) {
+                    DesignComparison(
+                        target, version.design, "現在", "戻り先",
+                        listOf(effect, "戻せる保存は直前の1回分です。").filter { it.isNotEmpty() }.joinToString(" "),
+                    ) {
+                        drawComparisonDesign(thumbnailRenderer, it, snapshot)
                     }
+                } else {
+                    Text(if (versionLoaded) "戻せる保存内容が見つかりません" else "保存内容を読み込み中")
                 }
             },
             confirmButton = {
@@ -210,7 +194,7 @@ fun HomeScreen(
                     version?.let(onRestore)
                     restoreTarget = null
                 }, enabled = !saving && version != null) {
-                    Text(if (undoRestore) "復元を取り消す" else "この内容に戻す")
+                    Text(if (undoRestore) "復元を取り消す" else "前の保存を復元")
                 }
             },
             dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("キャンセル") } },
@@ -221,6 +205,16 @@ fun HomeScreen(
         var showClock by rememberSaveable(preview.id) { mutableStateOf(true) }
         val applied = isWallpaperActive && preview.id == activeDesignId
         val retry = !isWallpaperActive && preview.id == pendingId
+        var confirmFirstWallpaper by rememberSaveable(preview.id) { mutableStateOf(false) }
+        if (confirmFirstWallpaper) {
+            FirstWallpaperConfirmation(
+                onCancel = { confirmFirstWallpaper = false },
+                onContinue = {
+                    confirmFirstWallpaper = false
+                    onUse(preview)
+                },
+            )
+        }
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -273,7 +267,13 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 )
                 Button(
-                    onClick = { if (applied) onBack() else onUse(preview) },
+                    onClick = {
+                        when {
+                            applied -> onBack()
+                            !homeActive && !isWallpaperActive && !retry -> confirmFirstWallpaper = true
+                            else -> onUse(preview)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     enabled = !saving,
                 ) {

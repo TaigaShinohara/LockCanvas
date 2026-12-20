@@ -25,6 +25,19 @@ internal fun wallpaperHint(homeActive: Boolean, lockActive: Boolean) = when {
 }
 
 @Composable
+internal fun FirstWallpaperConfirmation(onCancel: () -> Unit, onContinue: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Androidの壁紙設定を開きますか？") },
+        text = {
+            Text("次の画面で設定先を選びます。端末によってはホーム画面も変わります。以前の壁紙に戻すには、端末の設定で壁紙を選び直してください。")
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onContinue) { Text("設定先を選ぶ") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onCancel) { Text("キャンセル") } },
+    )
+}
+
+@Composable
 internal fun ClockExampleToggle(enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(enabled, role = Role.Switch, onValueChange = onChange),
