@@ -3,13 +3,24 @@ package com.lockcanvas.app.ui.screens
 import android.graphics.Paint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
@@ -36,14 +47,31 @@ internal fun FirstWallpaperConfirmation(onCancel: () -> Unit, onContinue: () -> 
 
 @Composable
 internal fun SurfacePicker(mode: WallpaperSurface, onChange: (WallpaperSurface) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        for ((target, label) in listOf(
-            WallpaperSurface.LOCK to "ロック", WallpaperSurface.HOME to "ホーム", WallpaperSurface.ORIGINAL to "元の配置",
-        )) {
-            androidx.compose.material3.FilterChip(
-                selected = target == mode, onClick = { onChange(target) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-            )
+    val targets = listOf(WallpaperSurface.LOCK, WallpaperSurface.HOME, WallpaperSurface.ORIGINAL)
+    WallpaperChoices(listOf("ロック", "ホーム", "元の配置"), targets.indexOf(mode)) { onChange(targets[it]) }
+}
+
+@Composable
+private fun WallpaperChoices(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 8.dp, vertical = 4.dp).height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Surface(
+                selected = selected,
+                onClick = { onSelect(index) },
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).semantics { role = Role.RadioButton },
+                shape = MaterialTheme.shapes.small,
+                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.secondary) else null,
+            ) {
+                androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }
@@ -93,18 +121,10 @@ internal fun PlacementPicker(
         mode.adjusted(design) != mode -> 1
         else -> 0
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        labels.forEachIndexed { index, label ->
-            androidx.compose.material3.FilterChip(
-                selected = selected == index,
-                onClick = {
-                    if (selected != index) update { current ->
-                        if (home) current.copy(hideOnHomeScreen = index == 2, raiseHomeContent = index == 1)
-                        else current.copy(hideOnLockScreen = index == 2, roomyLockContent = index == 1)
-                    }
-                },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-            )
+    WallpaperChoices(labels, selected) { index ->
+        if (selected != index) update { current ->
+            if (home) current.copy(hideOnHomeScreen = index == 2, raiseHomeContent = index == 1)
+            else current.copy(hideOnLockScreen = index == 2, roomyLockContent = index == 1)
         }
     }
 }

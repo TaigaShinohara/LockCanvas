@@ -86,6 +86,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,7 +95,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -424,12 +424,15 @@ fun EditorScreen(
                 title = {
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showRenameDialog = true }
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(onClickLabel = "名前を変更") { showRenameDialog = true }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         if (availableWidth < 300) {
-                            Text("名前", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Icon(Icons.Outlined.Edit, contentDescription = "名前を変更", modifier = Modifier.size(20.dp))
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +447,7 @@ fun EditorScreen(
                                 )
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "名前を変更",
+                                    contentDescription = null,
                                     modifier = Modifier.size(14.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -518,8 +521,9 @@ fun EditorScreen(
                     onEndGesture = onEndGesture,
                 )
 
-                TextButton(
+                FilledTonalButton(
                     onClick = { zoomOpen = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) { Text("拡大") }
                 if (state.simulatorEnabled) {
@@ -527,7 +531,7 @@ fun EditorScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 4.dp),
-                        shape = RoundedCornerShape(99.dp),
+                        shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                     ) {
@@ -1022,10 +1026,9 @@ private fun InteractiveCanvasStage(
         modifier = Modifier
             .fillMaxHeight()
             .aspectRatio(9f / 19.5f),
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.large,
         color = Color.Black,
-        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(
@@ -1187,16 +1190,16 @@ private fun DockTabItem(
         modifier = Modifier
             .widthIn(min = 56.dp)
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
+                .clip(CircleShape)
                 .background(
                     if (selected) MaterialTheme.colorScheme.secondaryContainer
                     else Color.Transparent,
@@ -1343,7 +1346,7 @@ private fun QuickAddTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1356,7 +1359,7 @@ private fun QuickAddTile(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
@@ -1874,7 +1877,7 @@ private fun ElementInspectorPanel(
             OutlinedButton(
                 onClick = { onReplaceImage(element.id) },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.small,
             ) {
                 Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1884,7 +1887,7 @@ private fun ElementInspectorPanel(
                 OutlinedButton(
                     onClick = { onUseAsBackground(element.id) },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.small,
                 ) {
                     Icon(Icons.Outlined.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -2041,7 +2044,7 @@ private fun ConditionalRulesPanel(
     // Live Preview Simulator Card
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(
@@ -2143,7 +2146,7 @@ private fun ConditionalRulesPanel(
             val matched = matchedRuleIds.contains(rule.id)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = if (matched) {
                     BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
@@ -2183,7 +2186,7 @@ private fun ConditionalRulesPanel(
                     )
                     IconButton(
                         onClick = { onDeleteRule(rule.id) },
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
@@ -2224,7 +2227,7 @@ private fun LayersPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onSelect(el.id) },
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.small,
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             } else {
@@ -2244,7 +2247,7 @@ private fun LayersPanel(
             ) {
                 IconButton(
                     onClick = { onToggleVisibility(el.id) },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = if (el.visible) {
@@ -2252,7 +2255,7 @@ private fun LayersPanel(
                         } else {
                             Icons.Outlined.VisibilityOff
                         },
-                        contentDescription = "表示切替",
+                        contentDescription = if (el.visible) "非表示にする" else "表示する",
                         modifier = Modifier.size(18.dp),
                         tint = if (el.visible) {
                             MaterialTheme.colorScheme.onSurface
@@ -2274,19 +2277,19 @@ private fun LayersPanel(
 
                 IconButton(
                     onClick = { onBringForward(el.id) },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(Icons.Rounded.ArrowUpward, contentDescription = "上へ", modifier = Modifier.size(16.dp))
                 }
                 IconButton(
                     onClick = { onSendBackward(el.id) },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(Icons.Rounded.ArrowDownward, contentDescription = "下へ", modifier = Modifier.size(16.dp))
                 }
                 IconButton(
                     onClick = { onDelete(el.id) },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         Icons.Outlined.DeleteOutline,
@@ -2532,7 +2535,7 @@ private fun SmallActionChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
@@ -2543,33 +2546,6 @@ private fun SmallActionChip(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
         }
-    }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: (() -> Unit)? = null,
-) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-        }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            modifier = Modifier.height(30.dp),
-        )
     }
 }
 

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -27,8 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -93,10 +95,12 @@ internal fun QuickActionSection(
     ListItem(
         modifier = Modifier.clickable(onClick = onOpenTodo),
         headlineContent = { Text(stringResource(R.string.quick_settings_manage_todo)) },
+        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
     )
     ListItem(
         modifier = Modifier.clickable { showPicker = true },
         headlineContent = { Text(stringResource(R.string.quick_settings_payment_app)) },
+        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
         supportingContent = {
             Text(
                 paymentPackage?.let { QuickApps.labelOf(context, it) ?: it }
@@ -107,6 +111,7 @@ internal fun QuickActionSection(
     ListItem(
         modifier = Modifier.clickable { showCameraPicker = true },
         headlineContent = { Text(stringResource(R.string.quick_settings_camera_app)) },
+        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
         supportingContent = {
             Text(
                 cameraPackage?.let { QuickApps.labelOf(context, it) ?: it }
