@@ -55,8 +55,23 @@ class LockCanvasWallpaperService : WallpaperService() {
         private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val keyguard = getSystemService(KeyguardManager::class.java)
         private var surfaceMode = WallpaperSurface.LOCK
+        private var unlockCheck: Job? = null
         private fun updateSurfaceMode() {
             surfaceMode = if (isPreview || (!homeOnly && keyguard?.isKeyguardLocked == true)) WallpaperSurface.LOCK else WallpaperSurface.HOME
+            // A shared engine can remain visible through unlock. USER_PRESENT may
+            // arrive before KeyguardManager updates or be absent on swipe unlock.
+            if (engineVisible && !isPreview && surfaceMode == WallpaperSurface.LOCK && unlockCheck?.isActive != true) {
+                unlockCheck = engineScope.launch {
+                    while (engineVisible && surfaceMode == WallpaperSurface.LOCK) {
+                        delay(500)
+                        if (keyguard?.isKeyguardLocked == false) {
+                            updateSurfaceMode()
+                            drawFrame(currentAnimationTimeSec())
+                            break
+                        }
+                    }
+                }
+            }
         }
 
         private val renderer = CanvasSceneRenderer(applicationContext)
@@ -248,6 +263,7 @@ class LockCanvasWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             engineVisible = visible
+            if (!visible) unlockCheck?.cancel()
             if (visible) {
                 updateSurfaceMode()
                 markWake()
