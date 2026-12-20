@@ -20,7 +20,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Instrumentation restarts its target process. Never target the installed
+    // wallpaper owner, whose engine must stay bound during editor tests.
+    testBuildType = "uiTest"
     buildTypes {
+        create("uiTest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uitest"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -41,6 +49,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
@@ -90,6 +99,7 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    add("uiTestImplementation", "androidx.compose.ui:ui-test-manifest")
 }
 
 // The Baseline Profile plugin builds a "nonMinifiedRelease" copy of release to

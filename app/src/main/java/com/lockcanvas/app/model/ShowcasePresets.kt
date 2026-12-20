@@ -400,7 +400,7 @@ object ShowcasePresets {
         elements = listOf(
             ImageElement(
                 id = "petal_bg",
-                uriString = "android.resource://com.lockcanvas.app/drawable/bg_washi",
+                uriString = "android.resource://${com.lockcanvas.app.BuildConfig.APPLICATION_ID}/drawable/bg_washi",
                 widthFraction = 1f,
                 heightFraction = 1f,
                 cornerRadiusDp = 0f,

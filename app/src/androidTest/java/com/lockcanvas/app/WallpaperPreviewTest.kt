@@ -1,7 +1,7 @@
 package com.lockcanvas.app
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.lockcanvas.app.model.PresetDesigns
@@ -11,6 +11,26 @@ import java.io.File
 
 class WallpaperPreviewTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    // Capture the composed display after a frame has been presented. Compose's
+    // captureToImage has a fixed PixelCopy deadline on a busy emulator.
+    private fun saveScreen(file: File) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        ui.waitForIdle()
+        check(ui.activity.hasWindowFocus()) { "Editor lost focus before capturing ${file.name}" }
+        repeat(3) {
+            android.os.SystemClock.sleep(250)
+            val bitmap = automation.takeScreenshot() ?: return@repeat
+            try {
+                check(ui.activity.hasWindowFocus())
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                return
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        error("No screenshot returned for ${file.name}")
+    }
 
     @Test fun longCaptionAndEmojiUndoTogether() {
         ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を新しく作る").fetchSemanticsNodes().isNotEmpty() }
@@ -36,9 +56,7 @@ class WallpaperPreviewTest {
         ui.onNodeWithText("キャンセル").performClick()
         ui.onNodeWithText("仕上がり").performClick()
         ui.onNodeWithText("ホーム").performClick().assertIsSelected()
-        File(ui.activity.cacheDir, "long.png").outputStream().use {
-            ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
+        saveScreen(File(ui.activity.cacheDir, "long.png"))
         ui.onNodeWithText("上に寄せる").performClick().assertIsSelected()
         ui.onNodeWithText("ロック").performClick()
         ui.onNodeWithText("広く使う").performClick().assertIsSelected()
@@ -62,9 +80,7 @@ class WallpaperPreviewTest {
             for (screen in listOf("ロック", "ホーム")) {
                 ui.onNodeWithText(screen).performClick().assertIsSelected()
                 ui.onNodeWithText(preset.name).assertIsDisplayed()
-                File(folder, "${preset.id}-$screen.png").outputStream().use {
-                    check(ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
+                saveScreen(File(folder, "${preset.id}-$screen.png"))
             }
             ui.onNodeWithContentDescription("一覧に戻る").performClick()
         }
