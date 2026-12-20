@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -164,7 +166,7 @@ internal fun <T> FxOptionRow(
                     this.selected = isSelected
                     contentDescription = option.label
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = if (isSelected) {
                     MaterialTheme.colorScheme.secondaryContainer
                 } else {
@@ -215,9 +217,9 @@ internal fun AdvancedSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button) { expanded = !expanded }
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -240,20 +242,20 @@ internal fun AdvancedSection(
 }
 
 @Composable
-internal fun FxSlider(
+internal fun LabeledSlider(
     label: String,
     valueText: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(valueText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         Slider(
@@ -261,7 +263,7 @@ internal fun FxSlider(
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
-            modifier = Modifier.height(30.dp),
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
         )
     }
 }
@@ -312,7 +314,7 @@ internal fun ElementMotionSection(
 
     AdvancedSection {
         if (fx.motion != MotionType.NONE) {
-            FxSlider(
+            LabeledSlider(
                 label = "動きの速さ",
                 valueText = speedText(fx.speed),
                 value = fx.speed,
@@ -320,7 +322,7 @@ internal fun ElementMotionSection(
                 onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { v -> onUpdateElement(element.id, false) { it.withFx(it.fx.copy(speed = v)) } },
             )
-            FxSlider(
+            LabeledSlider(
                 label = "動きの大きさ",
                 valueText = amountText(fx.amount),
                 value = fx.amount,
@@ -328,7 +330,7 @@ internal fun ElementMotionSection(
                 onValueChangeFinished = onFinishInspectorEdit,
                 onValueChange = { v -> onUpdateElement(element.id, false) { it.withFx(it.fx.copy(amount = v)) } },
             )
-            FxSlider(
+            LabeledSlider(
                 label = "タイミングをずらす",
                 valueText = "${(fx.phase * 100).roundToInt()}%",
                 value = fx.phase,
@@ -338,7 +340,7 @@ internal fun ElementMotionSection(
             )
         }
         if (fx.entrance != EntranceType.NONE) {
-            FxSlider(
+            LabeledSlider(
                 label = "登場を遅らせる",
                 valueText = "%.1f秒".format(fx.entranceDelaySec),
                 value = fx.entranceDelaySec,
@@ -352,7 +354,7 @@ internal fun ElementMotionSection(
                 },
             )
         }
-        FxSlider(
+        LabeledSlider(
             label = "スマホを傾けたときの動き",
             valueText = when {
                 fx.tiltDepth > 0.05f -> "手前に ${(fx.tiltDepth * 100).roundToInt()}"
@@ -404,7 +406,7 @@ internal fun SceneFxSection(
     }
 
     if (design.elements.any { it is ImageElement && it.widthFraction >= 1f && it.heightFraction >= 1f }) {
-        FxSlider(
+        LabeledSlider(
             label = "背景写真の暗さ",
             valueText = "${(design.backgroundDim * 100).toInt()}%",
             value = design.backgroundDim,
@@ -423,7 +425,7 @@ internal fun SceneFxSection(
     if (design.animationStyle != AnimationStyle.NONE || design.touchEffect != TouchEffect.NONE) {
         AdvancedSection {
             if (design.animationStyle != AnimationStyle.NONE) {
-                FxSlider(
+                LabeledSlider(
                     label = "演出の量",
                     valueText = amountText(design.effectIntensity),
                     value = design.effectIntensity,
@@ -431,7 +433,7 @@ internal fun SceneFxSection(
                     onValueChangeFinished = onFinishEdit,
                     onValueChange = { v -> onUpdateDesign(false) { it.copy(effectIntensity = v) } },
                 )
-                FxSlider(
+                LabeledSlider(
                     label = "演出の速さ",
                     valueText = speedText(design.effectSpeed),
                     value = design.effectSpeed,
@@ -542,7 +544,7 @@ internal fun FreeColorRow(
                 val isAuto = selectedArgb == 0L
                 Surface(
                     onClick = { onSelect(0L) },
-                    shape = RoundedCornerShape(99.dp),
+                    shape = CircleShape,
                     color = if (isAuto) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         if (isAuto) 2.dp else 1.dp,
@@ -550,7 +552,7 @@ internal fun FreeColorRow(
                     ),
                     modifier = Modifier.semantics { selected = isAuto },
                 ) {
-                    Box(modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                         Text(autoLabel, style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -558,7 +560,7 @@ internal fun FreeColorRow(
             // "+" comes first so the way to any color is never scrolled out of view.
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(
                         if (isCustom) {
@@ -594,7 +596,7 @@ internal fun FreeColorRow(
                 val isSelected = argb == selectedArgb
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color(argb.toInt()))
                         .border(
@@ -603,7 +605,10 @@ internal fun FreeColorRow(
                             shape = CircleShape,
                         )
                         .clickable(role = Role.RadioButton) { onSelect(argb) }
-                        .semantics { selected = isSelected },
+                        .semantics {
+                            selected = isSelected
+                            contentDescription = "${captionColorName(argb)} #%08X".format(argb.toInt())
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isSelected) {
@@ -657,21 +662,21 @@ internal fun ColorPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("好きな色を作る") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .background(Color(0xFF808080))
                         .background(Color(argbInt))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "#%08X".format(argbInt),
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (brightness > 0.6f && alpha > 0.4f) Color.Black else Color.White,
+                        color = if (Color(argbInt).compositeOver(Color(0xFF808080)).luminance() > 0.179f) Color.Black else Color.White,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -699,7 +704,12 @@ private fun PickerSlider(
 ) {
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.height(32.dp))
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
+        )
     }
 }
 
@@ -716,18 +726,18 @@ internal fun InspectorPageTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        listOf("🎨 見た目", if (hasFx) "✨ 動き・タッチ ●" else "✨ 動き・タッチ").forEachIndexed { index, label ->
+        listOf("見た目", if (hasFx) "動き・タッチ ●" else "動き・タッチ").forEachIndexed { index, label ->
             val isSelected = page == index
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
                     .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(index) }
                     .semantics { selected = isSelected },

@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -47,13 +49,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -80,7 +83,7 @@ fun SettingsInfoScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("設定とアプリについて", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("設定", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -109,7 +112,7 @@ fun SettingsInfoScreen(
                         onClick = onBack,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
+                            .heightIn(min = 48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Wallpaper,
@@ -133,35 +136,23 @@ fun SettingsInfoScreen(
         ) {
             SpecListItem(
                 icon = Icons.Outlined.Wallpaper,
-                headline = "壁紙の設定と反映",
-                supporting = "好きな壁紙をタップして「このデザインを使う」を選びます。使用中の壁紙を変えずに編集内容を残すには「コピーを保存」を選びます",
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
+                headline = "壁紙の変更と保存",
+                supporting = "壁紙を選び「このデザインを使う」をタップ。今の壁紙を変えずに編集を残すには「コピーを保存」を選びます。",
             )
             SpecListItem(
                 icon = Icons.Outlined.Layers,
                 headline = "時計や通知と重なる場所",
-                supporting = "ロック画面の時計・通知・指紋認証のマークは、スマホ側が手前に表示します。時計の大きさや位置は端末・通知の有無で変わります。壁紙を設定してから実際の表示を確認してください",
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
+                supporting = "時計・通知・指紋マークは壁紙の手前に出ます。時計の位置や大きさは端末や通知で変わるため、設定後に確認してください。",
             )
             SpecListItem(
                 icon = Icons.Outlined.LockClock,
-                headline = "画面が暗いとき（いつも表示）",
-                supporting = "画面が消えている間は描画を停止します。AODの表示はスマホ側の仕様に従います",
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
+                headline = "画面オフと常時表示",
+                supporting = "画面オフ中は描画を止めます。常時表示の内容は端末によって異なります。",
             )
             SpecListItem(
                 icon = Icons.Outlined.BatteryChargingFull,
-                headline = "電池にやさしい設計",
-                supporting = "静止デザインは時刻や電池残量などの更新時に描画します。傾きや充電時の演出は個別に選べます",
+                headline = "壁紙の更新と電池",
+                supporting = "静止画は時刻や電池残量などが変わると更新します。傾きや充電時の演出は個別に選べます。",
             )
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -183,7 +174,7 @@ fun SettingsInfoScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Restore,
@@ -205,7 +196,7 @@ fun SettingsInfoScreen(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("初期状態に戻しますか？") },
-            text = { Text("保存したデザインはすべて削除され、初期プリセット ${PresetDesigns.all().size} 種類だけが残ります。あなたが作ったデザインもすべて削除されます。この操作は取り消せません。") },
+            text = { Text("作成・保存したデザインをすべて削除し、最初のテンプレート ${PresetDesigns.all().size} 種類だけに戻します。この操作は取り消せません。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -285,7 +276,7 @@ private fun OptionalFeatureSection(
     SpecListItem(
         icon = Icons.Outlined.Event,
         headline = "予定と天気の表示",
-        supporting = "壁紙とウィジェットそれぞれに表示する情報を選べます。ロック解除前にも表示されます",
+        supporting = "オンにした情報はロック解除前にも表示されます。",
     )
     FeatureSwitch(
         label = "壁紙に次の予定を表示",
@@ -333,13 +324,13 @@ internal fun FeatureSwitch(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     ListItem(
+        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
         headlineContent = { Text(label) },
         supportingContent = description?.let { { Text(it) } },
         trailingContent = {
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
-                modifier = Modifier.semantics { contentDescription = label },
+                onCheckedChange = null,
             )
         },
     )
@@ -356,7 +347,7 @@ internal fun SpecListItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
             )
         },
@@ -370,7 +361,7 @@ internal fun SpecListItem(
         supportingContent = {
             Text(
                 text = supporting,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
@@ -384,6 +375,6 @@ private fun SettingsSectionLabel(text: String, color: androidx.compose.ui.graphi
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = color,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.semantics { heading() }.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }

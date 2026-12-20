@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,9 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -118,12 +119,19 @@ fun TodoScreen(
                     value = newTitle,
                     onValueChange = { newTitle = it.take(TodoOps.MAX_TITLE_LENGTH) },
                     singleLine = true,
-                    placeholder = { Text(stringResource(R.string.todo_add_hint)) },
+                    label = { Text(stringResource(R.string.todo_add_hint)) },
+                    shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submitNew() }),
                     modifier = Modifier.weight(1f),
                 )
-                FilledTonalButton(onClick = { submitNew() }) { Text(stringResource(R.string.todo_add_button)) }
+                Button(
+                    onClick = { submitNew() },
+                    enabled = TodoOps.normalizeTitle(newTitle).isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.todo_add_button))
+                }
             }
 
             if (todos.isEmpty()) {

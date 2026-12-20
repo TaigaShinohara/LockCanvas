@@ -5,7 +5,6 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,14 +28,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MoreVert
@@ -74,6 +72,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -232,6 +233,7 @@ fun HomeScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "一覧に戻る")
                         }
                     },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
             },
         ) { padding ->
@@ -239,7 +241,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 artwork = {
                     Canvas(
-                        Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(RoundedCornerShape(24.dp))
+                        Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(MaterialTheme.shapes.large)
                             .surfaceExample(mode, snapshot.timeText),
                     ) {
                         drawIntoCanvas { canvas ->
@@ -308,7 +310,7 @@ fun HomeScreen(
                     }
                     IconButton(onClick = onOpenSettingsInfo) {
                         Icon(
-                            imageVector = Icons.Outlined.Info,
+                            imageVector = Icons.Outlined.Settings,
                             contentDescription = "設定とアプリについて",
                         )
                     }
@@ -344,6 +346,7 @@ fun HomeScreen(
             item(span = { GridItemSpan(maxLineSpan) }, key = "new_design") {
                 FilledTonalButton(
                     onClick = onCreateNewClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -359,7 +362,7 @@ fun HomeScreen(
             }
             sections.forEach { (label, group) ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(label, style = MaterialTheme.typography.titleMedium)
+                    Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 }
                 items(group, key = { it.id }) { design ->
                     val isActive = design.id == inUse
@@ -441,30 +444,22 @@ private fun DesignThumbnailCard(
     val isAnimated = remember(design) { SceneAnimation.frameIntervalMs(design) != null }
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
         Column {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(9f / 16f)
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(9f / 16f)
+                    .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+                    .clip(MaterialTheme.shapes.small),
+            ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawIntoCanvas { canvas ->
                         renderer.drawScene(
@@ -481,30 +476,13 @@ private fun DesignThumbnailCard(
                     }
                 }
 
-                if (badge != null) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
-                        shape = RoundedCornerShape(99.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-
                 if (design.animationStyle != AnimationStyle.NONE) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(6.dp),
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
@@ -518,31 +496,28 @@ private fun DesignThumbnailCard(
                 }
             }
 
+            if (badge != null) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 2.dp, bottom = 4.dp),
+                    .padding(start = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = design.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (design.description.isNotBlank()) {
-                        Text(
-                            text = design.description,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                    }
-                }
+                Text(
+                    modifier = Modifier.weight(1f),
+                    text = design.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (LocalDensity.current.fontScale > 1.3f) 4 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
 
                 Box {
                     IconButton(
@@ -607,6 +582,14 @@ private fun DesignThumbnailCard(
                         }
                     }
                 }
+            }
+            if (design.description.isNotBlank()) {
+                Text(
+                    text = design.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
+                )
             }
         }
     }

@@ -1,6 +1,8 @@
 package com.lockcanvas.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,7 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val CanvasShapes = Shapes(
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+)
 
 private val DarkColorScheme = darkColorScheme(
     primary = SkyAccent,
@@ -130,6 +139,7 @@ fun LockCanvasTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = LockCanvasTypography,
+        shapes = CanvasShapes,
         content = content,
     )
 }
