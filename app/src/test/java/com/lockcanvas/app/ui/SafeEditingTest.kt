@@ -27,6 +27,46 @@ class SafeEditingTest {
     private val preset = PresetDesigns.defaultDesign()
 
     @Test
+    fun returningToPreviousWallpaperIsPersistentAndChecksBothIds() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("wallpaper-switch.preferences_pb")
+        }
+        val repo = DesignRepository(store)
+        val a = repo.saveDesign(CanvasDesign("a", "A"), activate = true)
+        assertNull(repo.previousWallpaperId.first())
+        repo.confirmWallpaper()
+        val b = repo.saveDesign(CanvasDesign("b", "B"))
+        assertTrue(repo.selectWallpaper(b.id, wallpaperInUse = true))
+        repo.confirmWallpaper()
+        val reopened = DesignRepository(store)
+        assertEquals(a.id, reopened.previousWallpaperId.first())
+        assertNull(reopened.undoWallpaperSwitch(a.id, b.id))
+        assertEquals(b.id, reopened.activeDesignIdFlow.first())
+        assertEquals(a, reopened.undoWallpaperSwitch(b.id, a.id))
+        assertEquals(a.id, reopened.activeDesignIdFlow.first())
+        assertNull(reopened.previousWallpaperId.first())
+        assertNull(reopened.pendingWallpaperIdFlow.first())
+    }
+
+    @Test
+    fun restoreUsesTheVersionShownAndKeepsItsOriginalTimestamp() = runTest {
+        val repo = DesignRepository(PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("restore-preview.preferences_pb")
+        })
+        val a = repo.saveDesign(CanvasDesign("a", "A"))
+        val b = repo.saveDesign(a.copy(name = "B"))
+        val shown = repo.previousVersion(a.id)!!
+        assertEquals(a, shown.design)
+        assertEquals(a, repo.restorePrevious(a.id, shown))
+        assertNull(repo.restorePrevious(a.id, shown))
+        val undo = repo.previousVersion(a.id)!!
+        assertTrue(undo.undoRestore)
+        assertEquals(b, undo.design)
+        assertEquals(b, repo.restorePrevious(a.id, undo))
+        assertFalse(repo.previousVersion(a.id)!!.undoRestore)
+    }
+
+    @Test
     fun consecutiveCaptionsGetSeparatePositionsAndUndoRestoresTheFirst() {
         var state = EditorUiState(design = emptyDesign(emptyList()))
         fun caption(id: String) = TextElement(id = id, text = id, yFraction = state.design.newTextY())

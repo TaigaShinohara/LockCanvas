@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lockcanvas.app.data.CanvasImageStore
+import com.lockcanvas.app.data.SavedVersion
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
@@ -94,6 +95,26 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     val homeActive = _homeActive.asStateFlow()
     val restorableIds = repository.restorableIds
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val restoredIds = repository.restoredIds
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val previousWallpaperId = repository.previousWallpaperId
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private fun wallpaperInUse() = _isWallpaperActive.value || _homeActive.value
+
+    suspend fun previousVersion(id: String) = repository.previousVersion(id)
+
+    fun undoWallpaperSwitch(currentId: String, previousId: String) = saveOnce {
+        refreshWallpaperStatus()
+        val restored = if (wallpaperInUse()) repository.undoWallpaperSwitch(currentId, previousId) else null
+        if (restored != null) {
+            preview(restored)
+            _snackbarMessages.tryEmit(SnackbarEvent("「${restored.name}」に戻しました"))
+        } else {
+            _snackbarMessages.tryEmit(SnackbarEvent("前の壁紙に戻せませんでした。一覧をご確認ください"))
+        }
+    }
+
     val pendingWallpaperId = repository.pendingWallpaperIdFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _saving = MutableStateFlow(false)
@@ -351,20 +372,21 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         openEditor(emptyDesign(designs.value), isNew = true)
     }
 
-    fun restorePrevious(id: String) = saveOnce {
-        val restored = repository.restorePrevious(id)
+    fun restorePrevious(version: SavedVersion) = saveOnce {
+        val restored = repository.restorePrevious(version.design.id, version)
         if (restored == null) {
             _snackbarMessages.tryEmit(SnackbarEvent("前の保存内容が見つかりません"))
         } else {
             preview(restored)
-            _snackbarMessages.tryEmit(SnackbarEvent("前の保存内容に戻しました"))
+            _snackbarMessages.tryEmit(SnackbarEvent(if (version.undoRestore) "復元を取り消しました" else "前の保存内容に戻しました"))
         }
     }
 
     fun applyPreview(design: CanvasDesign, launch: () -> Unit) {
         if (_route.value != ScreenRoute.Preview(design)) return
         saveOnce {
-            if (!repository.selectWallpaper(design.id)) {
+            refreshWallpaperStatus()
+            if (!repository.selectWallpaper(design.id, wallpaperInUse())) {
                 openHome()
                 _snackbarMessages.tryEmit(SnackbarEvent("デザインが見つかりません。選び直してください"))
                 return@saveOnce
@@ -485,7 +507,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         saveOnce {
             refreshWallpaperStatus()
             if (!state.hasUnsavedChanges && state.design.id in PresetDesigns.ids && launchPicker != null) {
-                if (repository.selectWallpaper(state.design.id)) {
+                if (repository.selectWallpaper(state.design.id, wallpaperInUse())) {
                     preview(state.design)
                     finishApply(launchPicker)
                 } else {
@@ -498,7 +520,9 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 wallpaperInUse = _isWallpaperActive.value || _homeActive.value,
                 apply = launchPicker != null,
             )
-            val saved = repository.saveDesign(target, activate = launchPicker != null, draftId = state.design.id)
+            val saved = repository.saveDesign(
+                target, activate = launchPicker != null, draftId = state.design.id, wallpaperInUse = wallpaperInUse(),
+            )
             if (session != editorSession || _editorState.value.design != state.design) return@saveOnce
             _editorState.update { it.copy(hasUnsavedChanges = false) }
             preview(saved)

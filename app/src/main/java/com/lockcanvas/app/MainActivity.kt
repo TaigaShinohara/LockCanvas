@@ -50,6 +50,8 @@ fun LockCanvasApp(
     viewModel: LockCanvasViewModel = viewModel(),
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
+    val restoredIds by viewModel.restoredIds.collectAsStateWithLifecycle()
+    val previousWallpaperId by viewModel.previousWallpaperId.collectAsStateWithLifecycle()
     val restorableIds by viewModel.restorableIds.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
     val saving by viewModel.saving.collectAsStateWithLifecycle()
@@ -121,6 +123,10 @@ fun LockCanvasApp(
             preview = (screen as? ScreenRoute.Preview)?.design,
             onPreview = viewModel::preview,
             restorableIds = restorableIds,
+            restoredIds = restoredIds,
+            loadPreviousVersion = viewModel::previousVersion,
+            previousWallpaperId = previousWallpaperId,
+            onUndoWallpaperSwitch = viewModel::undoWallpaperSwitch,
             onRestore = viewModel::restorePrevious,
             onBack = viewModel::openHome,
             onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },

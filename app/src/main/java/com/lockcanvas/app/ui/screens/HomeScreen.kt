@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.FilledTonalButton
+import com.lockcanvas.app.data.SavedVersion
 import androidx.compose.material3.Button
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -95,7 +97,11 @@ fun HomeScreen(
     preview: CanvasDesign?,
     onPreview: (CanvasDesign) -> Unit,
     restorableIds: Set<String>,
-    onRestore: (String) -> Unit,
+    restoredIds: Set<String>,
+    loadPreviousVersion: suspend (String) -> SavedVersion?,
+    previousWallpaperId: String?,
+    onUndoWallpaperSwitch: (String, String) -> Unit,
+    onRestore: (SavedVersion) -> Unit,
     onBack: () -> Unit,
     onUse: (CanvasDesign) -> Unit,
     homeActive: Boolean,
@@ -151,19 +157,60 @@ fun HomeScreen(
             "テンプレート" to remaining.filter { it.id in PresetDesigns.ids },
         ).filter { it.second.isNotEmpty() }
     }
+    val previousWallpaper = designs.firstOrNull { it.id == previousWallpaperId }
+        ?.takeIf { inUse != null && it.id != inUse }
     var restoreTarget by remember { mutableStateOf<CanvasDesign?>(null) }
+    var previousVersion by remember(restoreTarget) { mutableStateOf<SavedVersion?>(null) }
+    var versionLoaded by remember(restoreTarget) { mutableStateOf(false) }
+    LaunchedEffect(restoreTarget) {
+        val id = restoreTarget?.id ?: return@LaunchedEffect
+        previousVersion = loadPreviousVersion(id)
+        versionLoaded = true
+    }
     restoreTarget?.let { target ->
         val effect = if (target.id == inUse) {
             if (homeActive && isWallpaperActive) "ホームとロック画面も変わります。"
             else if (homeActive) "ホーム画面も変わります。" else "ロック画面も変わります。"
         } else ""
+        val version = previousVersion
+        val undoRestore = version?.undoRestore ?: (target.id in restoredIds)
         AlertDialog(
             onDismissRequest = { restoreTarget = null },
-            title = { Text("前の保存内容に戻しますか？") },
-            text = { Text("「${target.name}」をひとつ前の保存内容に戻します。$effect\nもう一度同じ操作で、今の内容に戻せます。") },
+            title = { Text(if (undoRestore) "復元を取り消しますか？" else "前の保存内容に戻しますか？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (version != null) {
+                        val design = version.design
+                        Text("戻り先　${design.name}")
+                        if (design.updatedAtEpochMs > 0L) {
+                            val savedAt = java.text.DateFormat.getDateTimeInstance(
+                                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT,
+                            ).format(java.util.Date(design.updatedAtEpochMs))
+                            Text("保存日時　$savedAt", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Canvas(Modifier.height(152.dp).aspectRatio(9f / 19.5f)
+                            .align(Alignment.CenterHorizontally).clip(RoundedCornerShape(12.dp))) {
+                            drawIntoCanvas { canvas ->
+                                thumbnailRenderer.drawScene(
+                                    canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
+                                    design = design, snapshot = snapshot.withLiveSeconds(), animationTimeSec = 1.2f,
+                                    selectedElementId = null, showSafeAreaGuides = false,
+                                    showChargingAnimation = false,
+                                )
+                            }
+                        }
+                        if (effect.isNotEmpty()) Text(effect)
+                    } else {
+                        Text(if (versionLoaded) "戻せる保存内容が見つかりません" else "保存内容を読み込み中")
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { restoreTarget = null; onRestore(target.id) }, enabled = !saving) {
-                    Text("前の保存内容に戻す")
+                TextButton(onClick = {
+                    version?.let(onRestore)
+                    restoreTarget = null
+                }, enabled = !saving && version != null) {
+                    Text(if (undoRestore) "復元を取り消す" else "この内容に戻す")
                 }
             },
             dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("キャンセル") } },
@@ -187,7 +234,9 @@ fun HomeScreen(
                     },
                     actions = {
                         if (preview.id in restorableIds) {
-                            TextButton(onClick = { restoreTarget = preview }, enabled = !saving) { Text("前の保存に戻す") }
+                            TextButton(onClick = { restoreTarget = preview }, enabled = !saving) {
+                                Text(if (preview.id in restoredIds) "復元を取り消す" else "前の保存に戻す")
+                            }
                         }
                     },
                     navigationIcon = {
@@ -238,6 +287,11 @@ fun HomeScreen(
                         textAlign = TextAlign.Center,
                     )
                 }
+                if (previousWallpaper != null && preview.id == inUse) {
+                    WallpaperUndoButton(previousWallpaper, !saving) {
+                        onUndoWallpaperSwitch(activeDesignId, previousWallpaper.id)
+                    }
+                }
                 TextButton(onClick = { onOpenEditor(preview) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                     Text("自分好みに編集する")
                 }
@@ -256,12 +310,6 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Outlined.FileDownload,
                             contentDescription = "デザインを読み込む",
-                        )
-                    }
-                    IconButton(onClick = onCreateNewClick) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "新規デザインを作成",
                         )
                     }
                     IconButton(onClick = onOpenSettingsInfo) {
@@ -299,6 +347,22 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "new_design") {
+                FilledTonalButton(
+                    onClick = onCreateNewClick,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text("壁紙を新しく作る", Modifier.padding(start = 8.dp))
+                }
+            }
+            if (previousWallpaper != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "undo_wallpaper_switch") {
+                    WallpaperUndoButton(previousWallpaper, !saving) {
+                        onUndoWallpaperSwitch(activeDesignId, previousWallpaper.id)
+                    }
+                }
+            }
             sections.forEach { (label, group) ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(label, style = MaterialTheme.typography.titleMedium)
@@ -316,6 +380,7 @@ fun HomeScreen(
                             isActive -> "ホームで使用中"
                             else -> null
                         },
+                        undoRestore = design.id in restoredIds,
                         onRestore = if (design.id in restorableIds) ({ restoreTarget = design }) else null,
                         renderer = thumbnailRenderer,
                         timeProvider = { clock.floatValue },
@@ -324,11 +389,6 @@ fun HomeScreen(
                         onExport = { onExportDesign(design) },
                         onDelete = { pendingDeleteDesign = design },
                     )
-                }
-                if (label == "マイデザイン" || (label == "テンプレート" && sections.none { it.first == "マイデザイン" })) {
-                    item(key = "create_new_design_card") {
-                        CreateDesignCard(onClick = onCreateNewClick)
-                    }
                 }
             }
         }
@@ -359,12 +419,22 @@ fun HomeScreen(
 }
 
 @Composable
+private fun WallpaperUndoButton(previous: CanvasDesign, enabled: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text("前の壁紙に戻す\n${previous.name}", textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
 private fun DesignThumbnailCard(
     design: CanvasDesign,
     snapshot: DynamicDataSnapshot,
     chargingAnimationEnabled: Boolean,
     isActive: Boolean,
     badge: String?,
+    undoRestore: Boolean,
     onRestore: (() -> Unit)?,
     renderer: CanvasSceneRenderer,
     timeProvider: () -> Float,
@@ -499,7 +569,7 @@ private fun DesignThumbnailCard(
                     ) {
                         if (onRestore != null) {
                             DropdownMenuItem(
-                                text = { Text("前の保存内容に戻す") },
+                                text = { Text(if (undoRestore) "復元を取り消す" else "前の保存内容に戻す") },
                                 onClick = { menuExpanded = false; onRestore() },
                             )
                         }
@@ -543,75 +613,6 @@ private fun DesignThumbnailCard(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreateDesignCard(
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(9f / 16f)
-                    .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                    Text(
-                        text = "新しく作る",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "新規キャンバス",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
