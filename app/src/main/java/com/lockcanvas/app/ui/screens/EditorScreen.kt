@@ -724,10 +724,15 @@ fun EditorScreen(
                                     openTextDialog()
                                 },
                             )
-                            textElements.forEach { element ->
-                                val label = element.text.replace('\n', ' ').ifBlank { "空の文字" }
+                            captionTargets(textElements).forEach { target ->
+                                val element = target.element
                                 DropdownMenuItem(
-                                    text = { Text("「$label」を編集", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    text = {
+                                        Column {
+                                            Text("「${target.label}」を編集", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(target.location, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    },
                                     onClick = {
                                         textMenuOpen = false
                                         onInspect(element.id)
@@ -798,7 +803,10 @@ fun EditorScreen(
         val focus = remember { FocusRequester() }
         AlertDialog(
             onDismissRequest = { textDialogOpen = false },
-            title = { Text(if (editing) "文字を編集" else "文字を追加") },
+            title = {
+                val location = captionTargets(textElements).firstOrNull { it.element.id == editedTextId }?.location
+                Text(if (location == null) "文字を追加" else "文字を編集（$location）")
+            },
             text = {
                 OutlinedTextField(
                     value = input,
