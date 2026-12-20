@@ -464,7 +464,7 @@ internal fun HomeScreenRow(
         Column(modifier = Modifier.weight(1f)) {
             Text("ホーム画面では背景だけにする", style = MaterialTheme.typography.bodyMedium)
             Text(
-                text = "「ホームとロック画面」に設定したとき、ホーム側のアイコンと重ならないよう時計などを隠します（Android 14以降）",
+                text = "写真や背景色を残して、ホーム画面の文字や時計を隠します",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

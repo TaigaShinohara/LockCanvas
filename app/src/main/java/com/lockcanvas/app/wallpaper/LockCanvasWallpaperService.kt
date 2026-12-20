@@ -55,8 +55,23 @@ class LockCanvasWallpaperService : WallpaperService() {
         private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val keyguard = getSystemService(KeyguardManager::class.java)
         private var surfaceMode = WallpaperSurface.LOCK
+        private var unlockCheck: Job? = null
         private fun updateSurfaceMode() {
-            surfaceMode = if (isPreview || keyguard?.isKeyguardLocked == true) WallpaperSurface.LOCK else WallpaperSurface.HOME
+            surfaceMode = if (isPreview || (!homeOnly && keyguard?.isKeyguardLocked == true)) WallpaperSurface.LOCK else WallpaperSurface.HOME
+            // A shared engine can remain visible through unlock. USER_PRESENT may
+            // arrive before KeyguardManager updates or be absent on swipe unlock.
+            if (engineVisible && !isPreview && surfaceMode == WallpaperSurface.LOCK && unlockCheck?.isActive != true) {
+                unlockCheck = engineScope.launch {
+                    while (engineVisible && surfaceMode == WallpaperSurface.LOCK) {
+                        delay(500)
+                        if (keyguard?.isKeyguardLocked == false) {
+                            updateSurfaceMode()
+                            drawFrame(currentAnimationTimeSec())
+                            break
+                        }
+                    }
+                }
+            }
         }
 
         private val renderer = CanvasSceneRenderer(applicationContext)
@@ -205,6 +220,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 which and WallpaperManager.FLAG_SYSTEM != 0
             if (updated == homeOnly) return
             homeOnly = updated
+            updateSurfaceMode()
             if (engineVisible) drawFrame(currentAnimationTimeSec())
         }
 
@@ -247,6 +263,7 @@ class LockCanvasWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             engineVisible = visible
+            if (!visible) unlockCheck?.cancel()
             if (visible) {
                 updateSurfaceMode()
                 markWake()
@@ -622,11 +639,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 return
             }
 
-            val design = if (homeOnly && activeDesign.hideOnHomeScreen) {
-                activeDesign.copy(elements = emptyList(), rules = emptyList())
-            } else {
-                activeDesign
-            }
+            val design = activeDesign
             // A photo still decoding in the background: keep the previous frame rather
             // than flash the design without it. onImagesReady draws again.
             if (!renderer.imagesReady(design, surfaceWidth, surfaceHeight)) return

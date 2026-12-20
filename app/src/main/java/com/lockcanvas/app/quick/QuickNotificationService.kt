@@ -39,9 +39,9 @@ class QuickNotificationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val type = if (Build.VERSION.SDK_INT >= 34) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        } else {
+        } else if (Build.VERSION.SDK_INT >= 29) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-        }
+        } else 0
         try {
             // Must be called promptly after startForegroundService, even if we stop right away.
             ServiceCompat.startForeground(this, QuickNotifications.ID_MAIN, QuickNotifications.buildMain(this), type)

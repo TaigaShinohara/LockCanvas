@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.engine.WallpaperSurface
+import com.lockcanvas.app.model.CanvasDesign
 
 internal fun wallpaperHint(homeActive: Boolean, lockActive: Boolean) = when {
     homeActive && lockActive -> "切り替えるとホーム画面の壁紙も変わります"
@@ -75,6 +76,35 @@ internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modi
                 canvas.drawRoundRect(w * .24f, h * .435f, w * .56f, h * .46f, 8f, 8f, line)
                 canvas.drawRoundRect(w * .24f, h * .49f, w * .81f, h * .515f, 8f, 8f, line)
             }
+        }
+    }
+}
+
+@Composable
+internal fun PlacementPicker(
+    mode: WallpaperSurface,
+    design: CanvasDesign,
+    update: ((CanvasDesign) -> CanvasDesign) -> Unit,
+) {
+    val home = mode == WallpaperSurface.HOME
+    val labels = listOf("標準", if (home) "上に寄せる" else "広く使う", "背景のみ")
+    val selected = when {
+        mode.backgroundOnly(design) -> 2
+        mode.adjusted(design) != mode -> 1
+        else -> 0
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        labels.forEachIndexed { index, label ->
+            androidx.compose.material3.FilterChip(
+                selected = selected == index,
+                onClick = {
+                    if (selected != index) update { current ->
+                        if (home) current.copy(hideOnHomeScreen = index == 2, raiseHomeContent = index == 1)
+                        else current.copy(hideOnLockScreen = index == 2, roomyLockContent = index == 1)
+                    }
+                },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+            )
         }
     }
 }

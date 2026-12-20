@@ -22,7 +22,6 @@ private val TODOS_JSON_KEY = stringPreferencesKey("todos_json")
  * the lock-screen notification so the app, the notification buttons and the tiles stay in sync.
  */
 class TodoRepository private constructor(private val context: Context) {
-
     val todos: Flow<List<TodoItem>> = context.todoDataStore.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { TodoOps.decode(it[TODOS_JSON_KEY]) }
@@ -57,10 +56,7 @@ class TodoRepository private constructor(private val context: Context) {
     }
 
     companion object {
-        @Volatile private var instance: TodoRepository? = null
-
-        fun getInstance(context: Context): TodoRepository = instance ?: synchronized(this) {
-            instance ?: TodoRepository(context.applicationContext).also { instance = it }
-        }
+        // The top-level DataStore delegate already shares storage and serializes edits.
+        fun getInstance(context: Context) = TodoRepository(context.applicationContext)
     }
 }

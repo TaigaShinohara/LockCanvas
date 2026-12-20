@@ -1,0 +1,3 @@
+<!-- PresetDesigns and ShowcasePresets store these as android.resource URIs. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/bg_aurora,@drawable/bg_neon,@drawable/bg_sunset,@drawable/bg_washi,@drawable/bg_zen" />

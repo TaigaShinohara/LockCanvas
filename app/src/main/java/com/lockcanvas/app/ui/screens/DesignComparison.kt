@@ -82,6 +82,10 @@ internal fun DesignComparison(
             add("文字${captions.size}件（${captions.flatMap { it.kinds() }.distinct().joinToString("・")}）")
         }
         if (before.name != after.name) add("名前")
+        if (before.hideOnHomeScreen != after.hideOnHomeScreen || before.raiseHomeContent != after.raiseHomeContent)
+            add("ホーム画面 → " + if (after.hideOnHomeScreen) "背景のみ" else if (after.raiseHomeContent) "上に寄せる" else "標準")
+        if (before.hideOnLockScreen != after.hideOnLockScreen || before.roomyLockContent != after.roomyLockContent)
+            add("ロック画面 → " + if (after.hideOnLockScreen) "背景のみ" else if (after.roomyLockContent) "広く使う" else "標準")
         if (before.elements.filter { it.isFullBackground() } != after.elements.filter { it.isFullBackground() }) add("背景写真")
         if (before.backgroundColorArgb != after.backgroundColorArgb ||
             before.secondaryBackgroundColorArgb != after.secondaryBackgroundColorArgb ||

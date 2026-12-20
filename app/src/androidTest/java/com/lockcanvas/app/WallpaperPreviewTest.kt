@@ -39,6 +39,14 @@ class WallpaperPreviewTest {
         File(ui.activity.cacheDir, "long.png").outputStream().use {
             ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+        ui.onNodeWithText("上に寄せる").performClick().assertIsSelected()
+        ui.onNodeWithText("ロック").performClick()
+        ui.onNodeWithText("広く使う").performClick().assertIsSelected()
+        ui.onNodeWithText("ホーム").performClick()
+        ui.onNodeWithText("上に寄せる").assertIsSelected()
+        ui.onNodeWithText("背景のみ").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("元に戻す").performClick()
+        ui.onNodeWithText("上に寄せる").assertIsSelected()
         ui.onNodeWithText("編集に戻る").performClick()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("破棄").performClick()

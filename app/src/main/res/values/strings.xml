@@ -20,7 +20,7 @@
     <string name="widget_camera">Camera</string>
     <string name="widget_timer">5 min timer</string>
     <string name="widget_battery">Battery %1$d%%</string>
-    <string name="widget_battery_unknown">Battery --%</string>
+    <string name="widget_battery_unknown">Battery —%</string>
     <!-- Lock-screen quick actions -->
     <string name="quick_channel_name">Quick actions</string>
     <string name="quick_channel_desc">Persistent buttons for the flashlight, camera and payment app</string>
@@ -32,9 +32,9 @@
     <string name="quick_torch_turn_off">Light off</string>
     <string name="quick_camera">Camera</string>
     <string name="quick_pay">Pay</string>
-    <string name="todo_notification_title">ToDo: %1$d open</string>
-    <string name="todo_notification_public">ToDo: %1$d open</string>
-    <string name="todo_notification_more">+%1$d more</string>
+    <string name="todo_notification_title">Open tasks: %1$d</string>
+    <string name="todo_notification_public">Open tasks: %1$d</string>
+    <string name="todo_notification_more">More: %1$d</string>
     <string name="todo_done_action">✓ %1$s</string>
     <string name="tile_torch_label">Light</string>
     <string name="tile_todo_label">Add ToDo</string>
