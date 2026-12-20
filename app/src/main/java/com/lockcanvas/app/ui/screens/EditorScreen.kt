@@ -188,6 +188,8 @@ fun EditorScreen(
     homeActive: Boolean,
     lockActive: Boolean,
     saveAsCopy: Boolean,
+    savedDesign: CanvasDesign?,
+    affectsActiveWallpaper: Boolean,
     onRenameDesign: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -348,7 +350,32 @@ fun EditorScreen(
         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     var showClock by rememberSaveable { mutableStateOf(true) }
-    var addingText by rememberSaveable { mutableStateOf(false) }
+    var textDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var editedTextId by rememberSaveable { mutableStateOf<String?>(null) }
+    var textMenuOpen by remember { mutableStateOf(false) }
+    val textElements = state.design.elements.filterIsInstance<TextElement>()
+    fun openTextDialog(id: String? = null) {
+        onFinishInspectorEdit()
+        editedTextId = id
+        textDialogOpen = true
+    }
+    var confirmSave by rememberSaveable { mutableStateOf(false) }
+    var applyAfterConfirmation by rememberSaveable { mutableStateOf(false) }
+    var confirmFirstWallpaper by rememberSaveable { mutableStateOf(false) }
+    val canOverwrite = savedDesign != null && savedDesign.id !in PresetDesigns.ids && state.hasUnsavedChanges
+    val requestSave: (Boolean) -> Unit = { apply ->
+        onFinishInspectorEdit()
+        if (canOverwrite && (apply || !saveAsCopy)) {
+            applyAfterConfirmation = apply
+            confirmSave = true
+        } else if (apply && !homeActive && !lockActive) {
+            confirmFirstWallpaper = true
+        } else if (apply) {
+            onApplyWallpaperClick()
+        } else {
+            onSave()
+        }
+    }
     var moreExpanded by remember { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val availableWidth = configuration.screenWidthDp / LocalDensity.current.fontScale
@@ -358,6 +385,7 @@ fun EditorScreen(
     val saveLabel = when {
         state.design.id in PresetDesigns.ids -> "新しく保存"
         saveAsCopy -> "コピーを保存"
+        canOverwrite -> "上書き保存"
         else -> "保存だけ"
     }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -536,15 +564,19 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onSave, enabled = !saving) { Text(saveLabel) }
+                    TextButton(onClick = { requestSave(false) }, enabled = !saving) { Text(saveLabel) }
                     Button(
-                        onClick = onApplyWallpaperClick,
+                        onClick = { requestSave(true) },
                         enabled = !saving,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Text(
-                            if (shortAction) "保存して設定" else "保存してロック画面に設定",
+                            when {
+                                canOverwrite -> "上書きして壁紙に設定"
+                                shortAction -> "保存して設定"
+                                else -> "保存してロック画面に設定"
+                            },
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     }
@@ -593,7 +625,7 @@ fun EditorScreen(
                             ) {
                                 when (tab) {
                                     EditorToolTab.ADD -> AddElementPanel(
-                                        onAddText = { addingText = true },
+                                        onAddText = { openTextDialog() },
                                         onAddDynamicClock = onAddDynamicClock,
                                         onAddBatteryBadge = onAddBatteryBadge,
                                         onAddBatteryGauge = onAddBatteryGauge,
@@ -615,6 +647,7 @@ fun EditorScreen(
                                     )
                                     EditorToolTab.EDIT -> ElementInspectorPanel(
                                         element = state.selectedElement,
+                                        onEditText = { openTextDialog(it) },
                                         onUpdateElement = onUpdateElement,
                                         onFinishInspectorEdit = onFinishInspectorEdit,
                                         onReplaceImage = { elementId ->
@@ -679,7 +712,31 @@ fun EditorScreen(
                     DockTabItem(Icons.Outlined.Palette, "背景", state.activeTab == EditorToolTab.BACKGROUND) {
                         onSelectToolTab(EditorToolTab.BACKGROUND)
                     }
-                    DockTabItem(Icons.Outlined.TextFields, "文字", false) { addingText = true }
+                    Box {
+                        DockTabItem(Icons.Outlined.TextFields, "文字", false) {
+                            if (textElements.isEmpty()) openTextDialog() else textMenuOpen = true
+                        }
+                        DropdownMenu(expanded = textMenuOpen, onDismissRequest = { textMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("文字を追加") },
+                                onClick = {
+                                    textMenuOpen = false
+                                    openTextDialog()
+                                },
+                            )
+                            textElements.forEach { element ->
+                                val label = element.text.replace('\n', ' ').ifBlank { "空の文字" }
+                                DropdownMenuItem(
+                                    text = { Text("「$label」を編集", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = {
+                                        textMenuOpen = false
+                                        onInspect(element.id)
+                                        openTextDialog(element.id)
+                                    },
+                                )
+                            }
+                        }
+                    }
                     DockTabItem(Icons.Outlined.AddBox, "パーツ", state.activeTab == EditorToolTab.ADD) {
                         onSelectToolTab(EditorToolTab.ADD)
                     }
@@ -734,12 +791,14 @@ fun EditorScreen(
         }
     }
 
-    if (addingText) {
-        var input by rememberSaveable { mutableStateOf("") }
+    if (textDialogOpen) {
+        val editedText = textElements.firstOrNull { it.id == editedTextId }
+        val editing = editedTextId != null
+        var input by rememberSaveable(editedTextId) { mutableStateOf(editedText?.text.orEmpty()) }
         val focus = remember { FocusRequester() }
         AlertDialog(
-            onDismissRequest = { addingText = false },
-            title = { Text("文字を追加") },
+            onDismissRequest = { textDialogOpen = false },
+            title = { Text(if (editing) "文字を編集" else "文字を追加") },
             text = {
                 OutlinedTextField(
                     value = input,
@@ -751,14 +810,62 @@ fun EditorScreen(
                 LaunchedEffect(Unit) { focus.requestFocus() }
             },
             confirmButton = {
-                TextButton(enabled = input.isNotBlank(), onClick = {
-                    onAddText(input)
-                    addingText = false
-                }) { Text("追加") }
+                TextButton(
+                    enabled = if (editing) editedText != null && input != editedText.text else input.isNotBlank(),
+                    onClick = {
+                        if (editedText != null) {
+                            onUpdateElement(editedText.id, true) { element ->
+                                if (element is TextElement) element.copy(text = input) else element
+                            }
+                        } else {
+                            onAddText(input)
+                        }
+                        textDialogOpen = false
+                    },
+                ) { Text(if (editing) "変更を反映" else "追加") }
             },
             dismissButton = {
-                TextButton(onClick = { addingText = false }) { Text("キャンセル") }
+                TextButton(onClick = { textDialogOpen = false }) { Text("キャンセル") }
             },
+        )
+    }
+
+    if (confirmFirstWallpaper) {
+        FirstWallpaperConfirmation(
+            onCancel = { confirmFirstWallpaper = false },
+            onContinue = {
+                confirmFirstWallpaper = false
+                onApplyWallpaperClick()
+            },
+        )
+    }
+
+    if (confirmSave && savedDesign != null) {
+        val impact = when {
+            !applyAfterConfirmation -> ""
+            homeActive && lockActive -> " ホーム画面とロック画面が変わります。"
+            lockActive -> " ロック画面が変わります。"
+            homeActive -> " ホーム画面が変わります。ロック画面の設定先は次の画面で選びます。"
+            else -> " 次の画面で設定先を選びます。端末によってはホーム画面も変わります。以前の壁紙に戻すには、端末の設定で選び直してください。"
+        }
+        val affectsWithoutApply = !applyAfterConfirmation && affectsActiveWallpaper && (homeActive || lockActive)
+        val notice = "「${savedDesign.name}」を上書きします。戻せる保存は直前の1回分です。" +
+            if (affectsWithoutApply) " 使用中の壁紙にも反映されます。" else impact
+        AlertDialog(
+            onDismissRequest = { confirmSave = false },
+            title = { Text(if (applyAfterConfirmation) "上書きして壁紙に設定しますか？" else "上書き保存しますか？") },
+            text = {
+                DesignComparison(savedDesign, state.design.copy(updatedAtEpochMs = 0L), "保存済み", "保存後", notice) {
+                    drawComparisonDesign(renderer, it, effectiveSnapshot)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving, onClick = {
+                    confirmSave = false
+                    if (applyAfterConfirmation) onApplyWallpaperClick() else onSave()
+                }) { Text(if (applyAfterConfirmation) "上書きして設定" else "上書きする") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSave = false }) { Text("キャンセル") } },
         )
     }
 
@@ -803,7 +910,7 @@ fun EditorScreen(
                 TextButton(
                     onClick = {
                         showUnsavedDialog = false
-                        onSave()
+                        requestSave(false)
                     },
                 ) {
                     Text(saveLabel)
@@ -1216,6 +1323,7 @@ private fun QuickAddTile(
 @Composable
 private fun ElementInspectorPanel(
     element: CanvasElement?,
+    onEditText: (String) -> Unit,
     onUpdateElement: (String, Boolean, (CanvasElement) -> CanvasElement) -> Unit,
     onFinishInspectorEdit: () -> Unit,
     onReplaceImage: (String) -> Unit,
@@ -1239,17 +1347,10 @@ private fun ElementInspectorPanel(
     }
 
     if (element is TextElement) {
-        OutlinedTextField(
-            value = element.text,
-            onValueChange = { newText ->
-                onUpdateElement(element.id, true) { el ->
-                    if (el is TextElement) el.copy(text = newText) else el
-                }
-            },
-            label = { Text("文字") },
-            modifier = Modifier.fillMaxWidth(),
-            maxLines = 3,
-        )
+        Text(element.text.ifBlank { "空の文字" }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        OutlinedButton(onClick = { onEditText(element.id) }, modifier = Modifier.fillMaxWidth()) {
+            Text("文字を編集")
+        }
 
         ColorSwatchRow(
             label = "文字色",

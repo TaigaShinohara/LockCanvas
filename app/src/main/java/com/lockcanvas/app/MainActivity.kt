@@ -162,6 +162,8 @@ fun LockCanvasApp(
             saving = saving,
             homeActive = homeActive,
             lockActive = isWallpaperActive,
+            savedDesign = designs.firstOrNull { it.id == editorState.design.id },
+            affectsActiveWallpaper = editorState.design.id == activeDesignId,
             saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
                 editorState.design.id == activeDesignId,
             onBack = viewModel::leaveEditor,
