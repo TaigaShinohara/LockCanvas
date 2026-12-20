@@ -7,14 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.text.style.TextOverflow
-import com.lockcanvas.app.model.TextElement
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,14 +21,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.lockcanvas.app.engine.CanvasSceneRenderer
+import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.isFullBackground
 import java.text.DateFormat
-import java.util.Date
 import java.text.NumberFormat
+import java.util.Date
 
 @Composable
 internal fun ComparisonDialog(
@@ -204,12 +205,13 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComparisonDesi
     design: CanvasDesign,
     snapshot: DynamicDataSnapshot,
     selectedId: String? = null,
+    surface: WallpaperSurface = WallpaperSurface.ORIGINAL,
 ) {
     drawIntoCanvas { canvas ->
         renderer.drawScene(
             canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
             design = design, snapshot = snapshot.withLiveSeconds(), animationTimeSec = 1.2f,
-            selectedElementId = selectedId, showSafeAreaGuides = false, showChargingAnimation = false,
+            selectedElementId = selectedId, surface = surface, showSafeAreaGuides = false, showChargingAnimation = false,
         )
     }
 }

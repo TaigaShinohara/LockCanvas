@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,55 +41,50 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.ChangeHistory
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Diamond
+import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.WavingHand
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Hexagon
-import androidx.compose.material.icons.outlined.ChangeHistory
-import androidx.compose.material.icons.outlined.Diamond
-import androidx.compose.material.icons.outlined.DonutLarge
-import androidx.compose.material.icons.outlined.WavingHand
-import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -110,11 +106,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import com.lockcanvas.app.model.PresetDesigns
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -124,10 +117,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -136,7 +130,12 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -146,25 +145,27 @@ import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.engine.SceneAnimation
 import com.lockcanvas.app.engine.SceneInteraction
 import com.lockcanvas.app.engine.TouchPoint
-import com.lockcanvas.app.model.ElementFx
+import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.AnalogClockElement
-import com.lockcanvas.app.model.BackgroundMode
-import com.lockcanvas.app.model.CanvasDesign
-import com.lockcanvas.app.model.ClockFaceStyle
-import com.lockcanvas.app.model.GaugeSource
-import com.lockcanvas.app.model.TextFont
 import com.lockcanvas.app.model.AnimationStyle
+import com.lockcanvas.app.model.BackgroundMode
 import com.lockcanvas.app.model.BatteryGaugeElement
 import com.lockcanvas.app.model.BatteryGaugeStyle
+import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.CanvasElement
+import com.lockcanvas.app.model.ClockFaceStyle
 import com.lockcanvas.app.model.ConditionalRule
 import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.ElementFx
+import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.ImageElement
+import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.RuleAction
 import com.lockcanvas.app.model.RuleCondition
 import com.lockcanvas.app.model.ShapeElement
 import com.lockcanvas.app.model.ShapeType
 import com.lockcanvas.app.model.TextElement
+import com.lockcanvas.app.model.TextFont
 import com.lockcanvas.app.ui.EditorToolTab
 import com.lockcanvas.app.ui.EditorUiState
 import com.lockcanvas.app.ui.isFullBackground
@@ -289,7 +290,7 @@ fun EditorScreen(
                 lastFrameNanos = -1L
                 continue
             }
-            withFrameNanos { frameNanos ->
+            withInfiniteAnimationFrameNanos { frameNanos ->
                 if (lastFrameNanos >= 0L) pendingNanos += frameNanos - lastFrameNanos
                 lastFrameNanos = frameNanos
                 if (frameNanos - lastTickNanos >= tickNanos) {
@@ -349,7 +350,7 @@ fun EditorScreen(
         pendingImageAsBackground = true
         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    var showClock by rememberSaveable { mutableStateOf(true) }
+    var mode by rememberSaveable { mutableStateOf(WallpaperSurface.LOCK) }
     var textDialogOpen by rememberSaveable { mutableStateOf(false) }
     var editedTextId by rememberSaveable { mutableStateOf<String?>(null) }
     var zoomOpen by remember { mutableStateOf(false) }
@@ -506,7 +507,7 @@ fun EditorScreen(
                     interactionProvider = interactionProvider,
                     liveSeconds = !state.simulatorEnabled,
                     previewMode = previewMode,
-                    showClock = showClock,
+                    surface = if (previewMode) mode else WallpaperSurface.ORIGINAL,
                     onInspect = onInspect,
                     onPreviewTouch = addPreviewTouch,
                     showChargingAnimation = showChargingAnimation,
@@ -542,9 +543,9 @@ fun EditorScreen(
             },
         ) {
             if (state.activeTab == null) {
-                if (previewMode) ClockExampleToggle(showClock) { showClock = it }
+                if (previewMode) SurfacePicker(mode) { mode = it }
                 val hint = when {
-                    previewMode -> "時計の位置やタッチの反応は端末によって異なります"
+                    previewMode -> "時計・通知・アイコンの位置は一例です"
                     state.design.elements.isEmpty() -> "写真や文字を追加してみましょう"
                     state.selectedElement != null -> "指で移動・タップで編集・2本指で拡大縮小"
                     state.showSafeAreaGuides -> "タップで編集・指で移動。帯は時計と通知の目安です"
@@ -819,8 +820,11 @@ fun EditorScreen(
     }
 
     if (zoomOpen) {
-        PreviewZoom({ zoomOpen = false }, state.selectedElement as? TextElement) {
-            drawComparisonDesign(renderer, state.design, effectiveSnapshot, state.selectedElementId)
+        PreviewZoom({ zoomOpen = false }, if (previewMode) null else state.selectedElement as? TextElement) {
+            drawComparisonDesign(
+                renderer, state.design, effectiveSnapshot, if (previewMode) null else state.selectedElementId,
+                if (previewMode) mode else WallpaperSurface.ORIGINAL,
+            )
         }
     }
     if (textDialogOpen) {
@@ -990,7 +994,7 @@ private fun InteractiveCanvasStage(
     interactionProvider: () -> SceneInteraction,
     liveSeconds: Boolean,
     previewMode: Boolean,
-    showClock: Boolean,
+    surface: WallpaperSurface,
     onPreviewTouch: (Float, Float, String?) -> Unit,
     showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
@@ -1000,6 +1004,7 @@ private fun InteractiveCanvasStage(
     onTransformGesture: (String, Float, Float, Float, Float) -> Unit,
     onEndGesture: () -> Unit,
 ) {
+    val latestSurface by rememberUpdatedState(surface)
     val latestPreviewMode by rememberUpdatedState(previewMode)
     val latestState by rememberUpdatedState(state)
     val latestSnapshot by rememberUpdatedState(snapshot)
@@ -1018,7 +1023,7 @@ private fun InteractiveCanvasStage(
             Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .lockScreenExample(previewMode && showClock, snapshot.timeText)
+                .surfaceExample(surface, snapshot.timeText)
                 .onSizeChanged { stageSize = it }
                 .pointerInput(renderer) {
                     awaitEachGesture {
@@ -1035,7 +1040,7 @@ private fun InteractiveCanvasStage(
                             height = h,
                             design = latestState.design,
                             snapshot = latestSnapshot,
-                            editing = !latestPreviewMode,
+                            editing = !latestPreviewMode, surface = latestSurface,
                             selectedId = latestState.selectedElementId,
                         )
                         if (latestPreviewMode) {
@@ -1115,7 +1120,7 @@ private fun InteractiveCanvasStage(
                     canvas = canvas.nativeCanvas,
                     width = size.width.toInt(),
                     height = size.height.toInt(),
-                    design = state.design,
+                    design = state.design, surface = surface,
                     snapshot = if (liveSeconds) snapshot.withLiveSeconds() else snapshot,
                     animationTimeSec = timeProvider(),
                     selectedElementId = if (previewMode) null else state.selectedElementId,

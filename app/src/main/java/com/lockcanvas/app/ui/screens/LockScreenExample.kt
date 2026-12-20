@@ -4,18 +4,14 @@ import android.graphics.Paint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.lockcanvas.app.engine.WallpaperSurface
 
 internal fun wallpaperHint(homeActive: Boolean, lockActive: Boolean) = when {
     homeActive && lockActive -> "切り替えるとホーム画面の壁紙も変わります"
@@ -38,22 +34,24 @@ internal fun FirstWallpaperConfirmation(onCancel: () -> Unit, onContinue: () -> 
 }
 
 @Composable
-internal fun ClockExampleToggle(enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(enabled, role = Role.Switch, onValueChange = onChange),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("スマホの時計・通知の例", style = MaterialTheme.typography.bodySmall)
-        Switch(checked = enabled, onCheckedChange = null)
+internal fun SurfacePicker(mode: WallpaperSurface, onChange: (WallpaperSurface) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        for ((target, label) in listOf(
+            WallpaperSurface.LOCK to "ロック", WallpaperSurface.HOME to "ホーム", WallpaperSurface.ORIGINAL to "元の配置",
+        )) {
+            androidx.compose.material3.FilterChip(
+                selected = target == mode, onClick = { onChange(target) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+            )
+        }
     }
 }
 
-// This sample is drawn only over the in-app preview. It is never part of the wallpaper.
-internal fun Modifier.lockScreenExample(enabled: Boolean, time: String): Modifier {
-    if (!enabled) return this
+internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modifier {
+    if (mode == WallpaperSurface.ORIGINAL) return this
     return drawWithCache {
         val w = size.width
+        val h = size.height
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             textSize = w * 0.17f
@@ -64,11 +62,19 @@ internal fun Modifier.lockScreenExample(enabled: Boolean, time: String): Modifie
         onDrawWithContent {
             drawContent()
             val canvas = drawContext.canvas.nativeCanvas
-            canvas.drawText(time, w * 0.08f, w * 0.29f, paint)
-            canvas.drawRoundRect(w * .06f, w * .39f, w * .94f, w * .56f, w * .06f, w * .06f, card)
-            canvas.drawCircle(w * .15f, w * .475f, w * .042f, line)
-            canvas.drawRoundRect(w * .24f, w * .435f, w * .56f, w * .46f, 8f, 8f, line)
-            canvas.drawRoundRect(w * .24f, w * .49f, w * .81f, w * .515f, 8f, 8f, line)
+            if (mode == WallpaperSurface.HOME) {
+                for (row in 0..1) for (col in 0..3) {
+                    canvas.drawCircle(w * (.13f + .245f * col), h * (.61f + .145f * row), .054f * w, card)
+                }
+                canvas.drawRoundRect(.08f*w, .835f*h, .92f*w, .91f*h, w*.08f, w*.08f, card)
+                canvas.drawRoundRect(.08f*w, .08f*h, .36f*w, .11f*h, 8f, 8f, card)
+            } else {
+                canvas.drawText(time, w * .08f, h * .28f, paint)
+                canvas.drawRoundRect(w * .06f, h * .39f, w * .94f, h * .57f, w * .06f, w * .06f, card)
+                canvas.drawCircle(w * .15f, h * .475f, w * .042f, line)
+                canvas.drawRoundRect(w * .24f, h * .435f, w * .56f, h * .46f, 8f, 8f, line)
+                canvas.drawRoundRect(w * .24f, h * .49f, w * .81f, h * .515f, 8f, 8f, line)
+            }
         }
     }
 }
