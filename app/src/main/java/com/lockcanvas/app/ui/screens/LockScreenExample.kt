@@ -18,9 +18,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 internal fun wallpaperHint(homeActive: Boolean, lockActive: Boolean) = when {
-    homeActive -> "設定するとホーム画面の壁紙も変わります"
+    homeActive && lockActive -> "切り替えるとホーム画面の壁紙も変わります"
+    homeActive -> "ホーム画面の壁紙も変わります。設定先は次の画面で確認できます"
     lockActive -> "ロック画面の壁紙を切り替えます"
-    else -> "次の画面で設定先を選びます。ホーム画面も変わる場合があります"
+    else -> "次の画面で設定先を選びます。端末によってはロック画面とホーム画面が一緒に変わります"
 }
 
 @Composable

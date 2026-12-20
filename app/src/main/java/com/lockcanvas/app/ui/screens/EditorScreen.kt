@@ -398,7 +398,7 @@ fun EditorScreen(
                             .clickable { showRenameDialog = true }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                     ) {
-                        if (availableWidth < 300 && !previewMode) {
+                        if (availableWidth < 300) {
                             Text("名前", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         } else {
                             Row(
@@ -435,12 +435,12 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    if (!previewMode) {
-                        IconButton(onClick = onUndo, enabled = state.canUndo) {
+                    if (!previewMode || state.canUndo || state.canRedo) {
+                        IconButton(onClick = onUndo, enabled = state.canUndo && !saving) {
                             Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す")
                         }
 
-                        IconButton(onClick = onRedo, enabled = state.canRedo) {
+                        IconButton(onClick = onRedo, enabled = state.canRedo && !saving) {
                             Icon(Icons.AutoMirrored.Rounded.Redo, "やり直す")
                         }
                     }
@@ -1802,10 +1802,10 @@ private fun BackgroundAnimationPanel(
         Spacer(Modifier.width(8.dp))
         Text(if (design.elements.any { it.isFullBackground() }) "背景の写真を変更" else "写真を背景にする")
     }
-    SkyModeRow(design = design, onUpdateDesign = onUpdateDesign)
     if (design.backgroundMode != BackgroundMode.TIME_OF_DAY) {
         BackgroundColors(design, onUpdateBackground)
     }
+    SkyModeRow(design = design, onUpdateDesign = onUpdateDesign)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     SceneFxSection(
         design = design,
@@ -1820,6 +1820,20 @@ private fun BackgroundColors(
     design: CanvasDesign,
     onUpdateBackground: (Long, Long, Boolean, AnimationStyle) -> Unit,
 ) {
+    ColorSwatchRow(
+        label = if (design.backgroundGradientEnabled) "上部カラー" else "背景カラー",
+        colors = EditorColorSwatches.backgroundColors,
+        selectedArgb = design.backgroundColorArgb,
+        onSelect = { argb ->
+            onUpdateBackground(
+                argb,
+                design.secondaryBackgroundColorArgb,
+                design.backgroundGradientEnabled,
+                design.animationStyle,
+            )
+        },
+    )
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1838,20 +1852,6 @@ private fun BackgroundColors(
             },
         )
     }
-
-    ColorSwatchRow(
-        label = if (design.backgroundGradientEnabled) "上部カラー" else "背景カラー",
-        colors = EditorColorSwatches.backgroundColors,
-        selectedArgb = design.backgroundColorArgb,
-        onSelect = { argb ->
-            onUpdateBackground(
-                argb,
-                design.secondaryBackgroundColorArgb,
-                design.backgroundGradientEnabled,
-                design.animationStyle,
-            )
-        },
-    )
 
     if (design.backgroundGradientEnabled) {
         ColorSwatchRow(
