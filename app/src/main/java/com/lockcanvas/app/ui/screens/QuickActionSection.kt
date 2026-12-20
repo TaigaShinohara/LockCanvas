@@ -78,7 +78,7 @@ internal fun QuickActionSection(
         description = stringResource(R.string.quick_settings_switch_desc),
         checked = notificationsGranted && OptionalFeature.QUICK_NOTIFICATION in enabled,
     ) { on ->
-        if (!on || notificationsGranted) {
+        if (!on || Build.VERSION.SDK_INT < 33 || notificationsGranted) {
             setEnabled(OptionalFeature.QUICK_NOTIFICATION, on)
         } else {
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)

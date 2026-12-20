@@ -56,7 +56,7 @@ class LockCanvasWallpaperService : WallpaperService() {
         private val keyguard = getSystemService(KeyguardManager::class.java)
         private var surfaceMode = WallpaperSurface.LOCK
         private fun updateSurfaceMode() {
-            surfaceMode = if (isPreview || keyguard?.isKeyguardLocked == true) WallpaperSurface.LOCK else WallpaperSurface.HOME
+            surfaceMode = if (isPreview || (!homeOnly && keyguard?.isKeyguardLocked == true)) WallpaperSurface.LOCK else WallpaperSurface.HOME
         }
 
         private val renderer = CanvasSceneRenderer(applicationContext)
@@ -205,6 +205,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 which and WallpaperManager.FLAG_SYSTEM != 0
             if (updated == homeOnly) return
             homeOnly = updated
+            updateSurfaceMode()
             if (engineVisible) drawFrame(currentAnimationTimeSec())
         }
 
@@ -622,11 +623,7 @@ class LockCanvasWallpaperService : WallpaperService() {
                 return
             }
 
-            val design = if (homeOnly && activeDesign.hideOnHomeScreen) {
-                activeDesign.copy(elements = emptyList(), rules = emptyList())
-            } else {
-                activeDesign
-            }
+            val design = activeDesign
             // A photo still decoding in the background: keep the previous frame rather
             // than flash the design without it. onImagesReady draws again.
             if (!renderer.imagesReady(design, surfaceWidth, surfaceHeight)) return

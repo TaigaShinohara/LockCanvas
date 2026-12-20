@@ -543,8 +543,15 @@ fun EditorScreen(
             },
         ) {
             if (state.activeTab == null) {
-                if (previewMode) SurfacePicker(mode) { mode = it }
+                if (previewMode) {
+                    SurfacePicker(mode) { mode = it }
+                    if (mode != WallpaperSurface.ORIGINAL) {
+                        PlacementPicker(mode, state.design) { change -> onUpdateDesign(true, change) }
+                    }
+                }
                 val hint = when {
+                    previewMode && mode == WallpaperSurface.LOCK && state.design.roomyLockContent &&
+                        !state.design.hideOnLockScreen -> "大きな時計や通知と重なる場合は「標準」を選べます"
                     previewMode -> "時計・通知・アイコンの位置は一例です"
                     state.design.elements.isEmpty() -> "写真や文字を追加してみましょう"
                     state.selectedElement != null -> "指で移動・タップで編集・2本指で拡大縮小"
@@ -676,6 +683,7 @@ fun EditorScreen(
                                     )
                                     EditorToolTab.BACKGROUND -> BackgroundAnimationPanel(
                                         onPickBackground = pickBackground,
+                                        onDelete = onDeleteElement,
                                         state = state,
                                         onUpdateBackground = onUpdateBackground,
                                         onUpdateDesign = onUpdateDesign,
@@ -1933,6 +1941,7 @@ private fun ElementInspectorPanel(
 
 @Composable
 private fun BackgroundAnimationPanel(
+    onDelete: (String) -> Unit,
     onPickBackground: () -> Unit,
     state: EditorUiState,
     onUpdateBackground: (Long, Long, Boolean, AnimationStyle) -> Unit,
@@ -1945,6 +1954,11 @@ private fun BackgroundAnimationPanel(
         Icon(Icons.Outlined.Image, contentDescription = null)
         Spacer(Modifier.width(8.dp))
         Text(if (design.elements.any { it.isFullBackground() }) "背景の写真を変更" else "写真を背景にする")
+    }
+    design.elements.firstOrNull { it.isFullBackground() }?.let { photo ->
+        TextButton(onClick = { onDelete(photo.id) }, modifier = Modifier.fillMaxWidth()) {
+            Text("背景の写真を外す")
+        }
     }
     if (design.backgroundMode != BackgroundMode.TIME_OF_DAY) {
         BackgroundColors(design, onUpdateBackground)

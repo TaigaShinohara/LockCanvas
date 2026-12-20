@@ -75,7 +75,6 @@ object QuickNotifications {
     }
 
     fun ensureChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
         val nm = notificationManager(context) ?: return
         for (old in listOf(CHANNEL_QUICK_V1, CHANNEL_TODO_V1)) {
             try {

@@ -118,19 +118,20 @@ class CanvasSceneRenderer(
 
         drawBackground(canvas, width, height, effective, snapshot, animationTimeSec)
 
+        val backgroundOnly = surface.backgroundOnly(design)
         val sortedElements = effective.elements
-            .filter { it.visible }
+            .filter { it.visible && (!backgroundOnly || it.isBackdrop()) }
             .sortedBy { it.zIndex }
 
         val backgroundImage = sortedElements.firstOrNull() as? ImageElement
         val hasFullBackground = backgroundImage != null &&
             backgroundImage.widthFraction >= 1f && backgroundImage.heightFraction >= 1f
-        if (!hasFullBackground) {
+        if (!hasFullBackground && !backgroundOnly) {
             effects.drawEffect(
                 canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
             )
         }
-        val fit = placement(surface, sortedElements, width, height, unitScale, snapshot)
+        val fit = placement(surface.adjusted(design), sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
             canvas.save()
             if (!element.isBackdrop()) {
@@ -207,18 +208,19 @@ class CanvasSceneRenderer(
                 if (effective.backgroundDim > 0f) {
                     canvas.drawColor(Color.argb((255 * effective.backgroundDim.coerceIn(0f, 0.7f)).toInt(), 0, 0, 0))
                 }
-                effects.drawEffect(
+                if (!backgroundOnly) effects.drawEffect(
                     canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
                 )
             }
         }
 
+        if (backgroundOnly) return
         effects.drawTouchEffect(
             canvas, width, height, effective.touchEffect, effective.effectColorArgb, interaction.touches,
         )
 
         if (snapshot.isCharging && showChargingAnimation) {
-            drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec, surface)
+            drawChargingOverlay(canvas, width, height, unitScale, snapshot, animationTimeSec, surface.adjusted(design))
         }
 
         if (showSafeAreaGuides) {
@@ -347,6 +349,7 @@ class CanvasSceneRenderer(
         if (width <= 0 || height <= 0) return null
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
         val effective = RuleEvaluator.evaluate(design, snapshot).design
+        if (surface.backgroundOnly(design)) return null
         val sortedDesc = effective.elements
             .filter { it.visible }
             .sortedByDescending { it.zIndex }
@@ -354,7 +357,7 @@ class CanvasSceneRenderer(
         // Two small captions may share a touch target. Only disambiguate in the editor.
         var nearest: TextElement? = null
         var distance = Float.MAX_VALUE
-        val fit = placement(surface, sortedDesc, width, height, unitScale, snapshot)
+        val fit = placement(surface.adjusted(design), sortedDesc, width, height, unitScale, snapshot)
         val minHitHalf = 22f * unitScale
         for (element in sortedDesc) {
             val cx = element.xFraction * width

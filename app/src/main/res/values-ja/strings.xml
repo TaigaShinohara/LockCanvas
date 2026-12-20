@@ -20,7 +20,7 @@
     <string name="widget_camera">カメラ</string>
     <string name="widget_timer">5分タイマー</string>
     <string name="widget_battery">電池 %1$d%%</string>
-    <string name="widget_battery_unknown">電池 --%</string>
+    <string name="widget_battery_unknown">電池 —%</string>
     <!-- ロック画面クイック操作 -->
     <string name="quick_channel_name">クイック操作</string>
     <string name="quick_channel_desc">ライト・カメラ・支払いアプリを開く常駐ボタン</string>

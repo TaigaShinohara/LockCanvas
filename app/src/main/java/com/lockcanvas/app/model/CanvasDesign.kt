@@ -259,4 +259,7 @@ data class CanvasDesign(
     val hideOnHomeScreen: Boolean = false,
     /** Black veil over a full-screen background photo, 0..0.7, so text stays readable. */
     val backgroundDim: Float = 0f,
+    val hideOnLockScreen: Boolean = false,
+    val raiseHomeContent: Boolean = false,
+    val roomyLockContent: Boolean = false,
 )
