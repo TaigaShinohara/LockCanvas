@@ -1,5 +1,6 @@
 package com.lockcanvas.app.ui.screens
 
+import com.lockcanvas.app.engine.PixelLockLayout
 import android.graphics.Paint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -88,6 +89,17 @@ internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modi
         }
         val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCAFFFFFF.toInt() }
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x70505A70 }
+        val song = Paint(paint).apply {
+            textSize = w * .038f
+            textAlign = Paint.Align.CENTER
+        }
+        val sensor = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA202124.toInt() }
+        val ridge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = w * .005f
+        }
         onDrawWithContent {
             drawContent()
             val canvas = drawContext.canvas.nativeCanvas
@@ -98,6 +110,19 @@ internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modi
                 canvas.drawRoundRect(.08f*w, .835f*h, .92f*w, .91f*h, w*.08f, w*.08f, card)
                 canvas.drawRoundRect(.08f*w, .08f*h, .36f*w, .11f*h, 8f, 8f, card)
             } else {
+                if (PixelLockLayout.enabled) {
+                    val x = w / 2f
+                    val y = h * PixelLockLayout.fingerprintY
+                    val radius = w * PixelLockLayout.fingerprintRadius
+                    canvas.drawCircle(x, y, radius, sensor)
+                    for (i in 1..4) {
+                        val r = radius * .125f * i
+                        canvas.drawArc(x - r, y - r, x + r, y + r, 155f, 250f, false, ridge)
+                    }
+                    canvas.drawLine(x, y, x + radius * .15f, y + radius * .42f, ridge)
+                    val baseline = h * PixelLockLayout.songY - (song.ascent() + song.descent()) / 2f
+                    canvas.drawText("♫  再生中の曲を確認", x, baseline, song)
+                }
                 canvas.drawText(time, w * .08f, h * .28f, paint)
                 canvas.drawRoundRect(w * .06f, h * .39f, w * .94f, h * .57f, w * .06f, w * .06f, card)
                 canvas.drawCircle(w * .15f, h * .475f, w * .042f, line)

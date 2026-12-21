@@ -131,10 +131,19 @@ class CanvasSceneRenderer(
                 canvas, width, height, effective, snapshot, animationTimeSec, parallaxX, interaction.touches,
             )
         }
-        val fit = placement(surface.adjusted(design), sortedElements, width, height, unitScale, snapshot)
+        val target = surface.adjusted(design)
+        val area = target.area(height > width)
+        val fit = placement(target, sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
             canvas.save()
             if (!element.isBackdrop()) {
+                // Keep motion and parallax out of the system controls, including during wake-up.
+                if (area == PixelLockLayout.standard || area == PixelLockLayout.roomy) {
+                    canvas.clipRect(
+                        (area.left - .02f) * width, (area.top - .006f) * height,
+                        (area.right + .02f) * width, (area.bottom + .012f) * height,
+                    )
+                }
                 canvas.translate(fit.dx, fit.dy)
                 canvas.scale(fit.scale, fit.scale)
             }
@@ -239,7 +248,7 @@ class CanvasSceneRenderer(
         canvas: Canvas,
         width: Int,
         height: Int,
-        unitScale: Float,
+        baseUnit: Float,
         snapshot: DynamicDataSnapshot,
         animationTimeSec: Float,
         surface: WallpaperSurface,
@@ -249,10 +258,12 @@ class CanvasSceneRenderer(
         fxPaint.color = Color.argb(168, 3, 8, 14)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fxPaint)
 
-        val centerX = width * 0.5f
-        val centerY = height * (surface.top + surface.bottom) / 2f
+        val area = surface.area(height > width)
+        val centerX = width * (area.left + area.right) / 2f
+        val centerY = height * (area.top + area.bottom) / 2f
         val pulse = 0.5f + 0.5f * sin(animationTimeSec * 2.2f)
-        val radius = min(width * .30f, height * (surface.bottom - surface.top) * .39f) * (1f + 0.02f * pulse)
+        val radius = min(width * .30f, height * (area.bottom - area.top) * .39f) * (1f + 0.02f * pulse)
+        val unitScale = if (area == PixelLockLayout.standard) min(baseUnit, radius / 100f) else baseUnit
 
         // Rising bubbles behind the ring.
         val bubbleCount = 14
