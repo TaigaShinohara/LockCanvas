@@ -1,5 +1,6 @@
 package com.lockcanvas.app.ui.screens
 
+import com.lockcanvas.app.engine.PixelLockLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import com.lockcanvas.app.model.TextElement
 @Composable
 internal fun PreviewZoom(
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
     focus: TextElement? = null,
     draw: DrawScope.() -> Unit,
 ) {
@@ -36,7 +38,7 @@ internal fun PreviewZoom(
             }
             Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
                 Canvas(
-                    Modifier.aspectRatio(9f / 19.5f)
+                    Modifier.aspectRatio(PixelLockLayout.previewAspect)
                         .graphicsLayer {
                             scaleX = zoom
                             scaleY = zoom
@@ -44,6 +46,7 @@ internal fun PreviewZoom(
                             translationY = (.5f - center.y) * size.height * zoom
                             clip = true
                         }
+                        .then(modifier)
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, scale, _ ->
                                 zoom = (zoom * scale).coerceIn(1f, 6f)
@@ -69,9 +72,9 @@ internal fun DesignThumbnail(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Canvas(
-        Modifier.height(height).aspectRatio(9f / 19.5f).clipToBounds()
+        Modifier.height(height).aspectRatio(PixelLockLayout.previewAspect).clipToBounds()
             .clickable(onClickLabel = "プレビューを拡大") { expanded = true },
         onDraw = draw,
     )
-    if (expanded) PreviewZoom({ expanded = false }, focus, draw)
+    if (expanded) PreviewZoom({ expanded = false }, focus = focus, draw = draw)
 }

@@ -210,12 +210,13 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComparisonDesi
     snapshot: DynamicDataSnapshot,
     selectedId: String? = null,
     surface: WallpaperSurface = WallpaperSurface.ORIGINAL,
+    showChargingAnimation: Boolean = false,
 ) {
     drawIntoCanvas { canvas ->
         renderer.drawScene(
             canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
             design = design, snapshot = snapshot.withLiveSeconds(), animationTimeSec = 1.2f,
-            selectedElementId = selectedId, surface = surface, showSafeAreaGuides = false, showChargingAnimation = false,
+            selectedElementId = selectedId, surface = surface, showSafeAreaGuides = false, showChargingAnimation = showChargingAnimation,
         )
     }
 }

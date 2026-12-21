@@ -1,5 +1,6 @@
 package com.lockcanvas.app.ui.screens
 
+import com.lockcanvas.app.engine.PixelLockLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
@@ -241,7 +242,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 artwork = {
                     Canvas(
-                        Modifier.fillMaxHeight().aspectRatio(9f / 19.5f).clip(MaterialTheme.shapes.large)
+                        Modifier.fillMaxHeight().aspectRatio(PixelLockLayout.previewAspect).clip(MaterialTheme.shapes.large)
                             .surfaceExample(mode, snapshot.timeText),
                     ) {
                         drawIntoCanvas { canvas ->

@@ -1,5 +1,6 @@
 package com.lockcanvas.app.ui.screens
 
+import com.lockcanvas.app.engine.PixelLockLayout
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -556,6 +557,8 @@ fun EditorScreen(
                 val hint = when {
                     previewMode && mode == WallpaperSurface.LOCK && state.design.roomyLockContent &&
                         !state.design.hideOnLockScreen -> "大きな時計や通知と重なる場合は「標準」を選べます"
+                    previewMode && mode == WallpaperSurface.LOCK && PixelLockLayout.enabled ->
+                        "時計・通知・指紋認証・曲名検索の位置は一例です"
                     previewMode -> "時計・通知・アイコンの位置は一例です"
                     state.design.elements.isEmpty() -> "写真や文字を追加してみましょう"
                     state.selectedElement != null -> "指で移動・タップで編集・2本指で拡大縮小"
@@ -832,10 +835,15 @@ fun EditorScreen(
     }
 
     if (zoomOpen) {
-        PreviewZoom({ zoomOpen = false }, if (previewMode) null else state.selectedElement as? TextElement) {
+        PreviewZoom(
+            { zoomOpen = false },
+            focus = if (previewMode) null else state.selectedElement as? TextElement,
+            modifier = if (previewMode) Modifier.surfaceExample(mode, effectiveSnapshot.timeText) else Modifier,
+        ) {
             drawComparisonDesign(
                 renderer, state.design, effectiveSnapshot, if (previewMode) null else state.selectedElementId,
                 if (previewMode) mode else WallpaperSurface.ORIGINAL,
+                showChargingAnimation = previewMode && showChargingAnimation,
             )
         }
     }
@@ -1025,7 +1033,7 @@ private fun InteractiveCanvasStage(
     Surface(
         modifier = Modifier
             .fillMaxHeight()
-            .aspectRatio(9f / 19.5f),
+            .aspectRatio(PixelLockLayout.previewAspect),
         shape = MaterialTheme.shapes.large,
         color = Color.Black,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

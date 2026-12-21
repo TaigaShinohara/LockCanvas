@@ -21,4 +21,29 @@ class WallpaperPlacementTest {
             }
         }
     }
+
+    @Test fun pixelPortraitClearsSensorShelfAndSongAtBothResolutions() {
+        for (factor in listOf(1f, 1.2f)) {
+            val width = 1080f * factor
+            val height = 2410f * factor
+            for (size in listOf(60f, 1600f)) {
+                val fit = WallpaperSurface.LOCK.fit(width, height, -size, -size, size, size, pixel = true)
+                assertTrue(fit.dx - size * fit.scale > 638f * factor)
+                assertTrue(fit.dx + size * fit.scale < width)
+                assertTrue(fit.dy - size * fit.scale > 1668f * factor)
+                assertTrue(fit.dy + size * fit.scale < 1950f * factor)
+            }
+            val roomy = WallpaperSurface.ROOMY_LOCK.area(portrait = true, pixel = true)
+            assertTrue(roomy.bottom * height < 1667f * factor)
+        }
+    }
+
+    @Test fun pixelOverridesOnlyPortraitLockSurfaces() {
+        for (surface in WallpaperSurface.entries) {
+            assertEquals(surface.area(false, false), surface.area(false, true))
+            if (surface != WallpaperSurface.LOCK && surface != WallpaperSurface.ROOMY_LOCK) {
+                assertEquals(surface.area(true, false), surface.area(true, true))
+            }
+        }
+    }
 }
