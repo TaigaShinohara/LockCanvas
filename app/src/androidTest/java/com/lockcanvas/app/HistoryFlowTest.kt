@@ -7,6 +7,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lockcanvas.app.notifications.CaptureStore
+import com.lockcanvas.app.quick.TodoRepository
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -88,6 +90,16 @@ class HistoryFlowTest {
             show("配達完了").performClick()
             ui.onNodeWithText("本日配達予定").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("配達完了").performScrollTo().assertIsDisplayed()
+            val todos = TodoRepository.getInstance(ui.activity)
+            val before = runBlocking { todos.current() }
+            ui.onNodeWithText("ToDoを手入力").performScrollTo().performClick()
+            ui.onNode(hasSetTextAction()).assertTextContains("").performTextInput("荷物を受け取る")
+            ui.onNodeWithText("ToDoに追加").performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("ToDoに追加しました", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            val created = runBlocking { todos.current() }.single { it !in before }
+            assertEquals("荷物を受け取る", created.title)
+            assertTrue(store.state.value.rows.single().held)
+            runBlocking { todos.remove(created.id) }
             ui.onNodeWithText("この記録を消去").performScrollTo().performClick()
             ui.onNodeWithText("キャンセル").performClick()
             assertTrue(store.state.value.rows.single().held)

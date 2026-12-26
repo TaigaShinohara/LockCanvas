@@ -111,6 +111,16 @@ internal fun RecordingSettings(
             Text("アクセスを取り消すには端末の設定を開きます。")
             AccessSettings()
         }
+        if (!agreed && android.os.Build.VERSION.SDK_INT >= 34) item {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var enabled by remember { mutableStateOf(LaterMark.enabled(context)) }
+            Text("周囲の人にも保留があると分かります。ロック専用のライブ壁紙にだけ白い点を表示します。ホーム兼用・アクセスなしの場合は非表示です。",
+                style = MaterialTheme.typography.bodySmall)
+            Check("「あとで」があるときに点を表示", enabled) {
+                LaterMark.set(context, it)
+                enabled = it
+            }
+        }
         if (!agreed && rows.isNotEmpty()) {
             item {
                 HorizontalDivider()

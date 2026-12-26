@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.lockcanvas.app.notifications.*
+import com.lockcanvas.app.quick.TodoRepository
+import com.lockcanvas.app.quick.TodoOps
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ConfirmRemoval(message: String, cancel: () -> Unit, confirm: () -> Unit) {
@@ -96,6 +99,7 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long)
         Text(row.packageName, style = MaterialTheme.typography.bodyMedium)
         Text("投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
         if (row.held) {
+            ManualTodo()
             SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated)
         }
         SavedText("最新", row.textAllowed, row.title, row.body, row.truncated)
@@ -138,4 +142,45 @@ private fun SavedText(heading: String, allowed: Boolean, title: String?, body: S
             if (truncated) Text("長いため一部のみ保存しました。")
         }
     }
+}
+
+/** Never pass a notification, row ID or initial text to the ToDo editor. */
+@Composable
+private fun ManualTodo() {
+    val activity = checkNotNull(LocalActivity.current)
+    var editing by remember { mutableStateOf(false) }
+    var added by remember { mutableStateOf(false) }
+    if (added) Text("ToDoに追加しました。「あとで」にも残っています。")
+    else OutlinedButton(onClick = { editing = true }) { Text("ToDoを手入力") }
+    if (!editing) return
+    var title by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        onDismissRequest = { if (!busy) editing = false },
+        title = { Text("ToDoを手入力") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("通知内容はコピーしません。入力した内容は別に保存され、ToDoの通知設定に従って表示されます。")
+                OutlinedTextField(title, { title = it.take(TodoOps.MAX_TITLE_LENGTH) },
+                    singleLine = true, enabled = !busy, label = { Text("すること") })
+                if (error) Text("追加できませんでした。件数や空き容量を確認してください。")
+            }
+        },
+        dismissButton = { TextButton(onClick = { editing = false }, enabled = !busy) { Text("キャンセル") } },
+        confirmButton = {
+            TextButton(enabled = !busy && TodoOps.normalizeTitle(title).isNotEmpty(), onClick = {
+                busy = true
+                scope.launch {
+                    added = try { TodoRepository.getInstance(activity).add(title) }
+                        catch (_: java.io.IOException) { false }
+                    error = !added
+                    editing = !added
+                    busy = false
+                }
+            }) { Text("ToDoに追加") }
+        }
+    )
 }

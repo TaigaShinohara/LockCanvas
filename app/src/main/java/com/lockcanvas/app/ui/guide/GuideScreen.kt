@@ -191,6 +191,7 @@ private fun ColumnScope.Instructions(
     if (effect != null) Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(effect, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
     }
+    if (page == Guide.Modes) SchedulePreview()
     if (page !in listOf(Guide.Write, Guide.Search)) {
         Button(onClick = {
             start()
@@ -201,7 +202,10 @@ private fun ColumnScope.Instructions(
     when (page) {
         Guide.Display -> OutlinedButton(gallery) { Text("壁紙で重なりを確認する") }
         Guide.First -> if (historyEnabled) OutlinedButton(history) { Text("記録した通知から設定する") }
-        Guide.Search -> OutlinedButton(history) { Text("通知を開く") }
+        Guide.Search -> {
+            SearchEntries()
+            OutlinedButton(history) { Text("通知を開く") }
+        }
         Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> OutlinedButton(settings) { Text("クイック操作を設定する") }
         else -> Unit
     }
