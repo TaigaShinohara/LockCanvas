@@ -79,6 +79,45 @@ class PhaseTrialsTest {
         assertNull(rule.saved)
     }
 
+    @Test fun activeLegacyRuleSurvivesAnUpdateAndManualStopStaysStopped() {
+        assumeTrue(Build.VERSION.SDK_INT >= 35 && BuildConfig.BUILD_TYPE == "uiTest")
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish") || Build.MODEL.contains("sdk_gphone"))
+        val context = ui.activity
+        val rule = ScheduleRule(context)
+        assumeTrue(rule.granted)
+        val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
+        check(rule.saved == null && manager.automaticZenRules.isEmpty())
+        val prefs = context.getSharedPreferences("quiet_schedule", android.content.Context.MODE_PRIVATE)
+        val time = LocalTime.now().withSecond(0).withNano(0)
+        rule.install(QuietSchedule(time.minusMinutes(10), time.plusMinutes(30)))
+        val id = requireNotNull(rule.inspect().id)
+        try {
+            ui.waitUntil(15_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_TRUE }
+            val old = prefs.getString("token", null)
+            check(prefs.edit().remove("id").commit())
+            rule.receive(android.content.Intent(android.content.Intent.ACTION_MY_PACKAGE_REPLACED))
+            assertEquals(Registration.LEGACY, rule.inspect().registration)
+            assertNotEquals(old, prefs.getString("token", null))
+            assertEquals(Condition.STATE_TRUE, manager.getAutomaticZenRuleState(id))
+            rule.adopt(rule.inspect())
+            val condition = requireNotNull(rule.inspect().rule).conditionId
+            manager.setAutomaticZenRuleState(id, Condition(condition, "停止", Condition.STATE_FALSE))
+            ui.waitUntil(15_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_FALSE }
+            rule.receive(android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+            rule.receive(android.content.Intent(android.content.Intent.ACTION_TIME_CHANGED))
+            rule.receive(android.content.Intent(android.content.Intent.ACTION_TIMEZONE_CHANGED))
+            val scheduled = prefs.getString("token", null)
+            rule.receive(android.content.Intent("com.lockcanvas.app.CHECK_QUIET_HOURS")
+                .setData(android.net.Uri.fromParts("quiet", requireNotNull(old), null)))
+            rule.recoverOnReturn()
+            assertEquals(scheduled, prefs.getString("token", null))
+            assertEquals(Condition.STATE_FALSE, manager.getAutomaticZenRuleState(id))
+        } finally {
+            if (rule.inspect().recoverable) rule.adopt(rule.inspect())
+            rule.remove()
+        }
+    }
+
     /** Explicit, isolated run only. Waits for a real AlarmManager callback. */
     @Test fun liveAlarmEndsPriorityWindow() {
         assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("liveAlarm") == "yes")
@@ -90,12 +129,17 @@ class PhaseTrialsTest {
         check(rule.granted && rule.saved == null)
         val before = manager.automaticZenRules.keys.toSet()
         val time = LocalTime.now().withSecond(0).withNano(0)
-        val end = time.plusMinutes(if (LocalTime.now().second < 45) 1 else 2)
+        val boundary = ZonedDateTime.now().withSecond(0).withNano(0)
+            .plusMinutes(if (LocalTime.now().second < 45) 1 else 2)
+        val end = boundary.toLocalTime()
         rule.install(QuietSchedule(time.minusMinutes(2), end))
         try {
             val id = (manager.automaticZenRules.keys - before).single()
             ui.waitUntil(10_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_TRUE }
             ui.waitUntil(155_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_FALSE }
+            val delay = System.currentTimeMillis() - boundary.toInstant().toEpochMilli()
+            android.util.Log.i("QuietTrial", "endObservedDelayMs=$delay")
+            assertTrue(delay >= 0)
         } finally {
             rule.remove()
         }

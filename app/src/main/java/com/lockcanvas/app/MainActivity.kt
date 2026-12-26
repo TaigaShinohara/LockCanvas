@@ -65,17 +65,19 @@ internal fun LockCanvasApp(
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
     val restoredIds by viewModel.restoredIds.collectAsStateWithLifecycle()
+    val wallpaperChange by viewModel.wallpaperChange.collectAsStateWithLifecycle()
     val previousWallpaperId by viewModel.previousWallpaperId.collectAsStateWithLifecycle()
     val restorableIds by viewModel.restorableIds.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
     val saving by viewModel.saving.collectAsStateWithLifecycle()
-    val homeActive by viewModel.homeActive.collectAsStateWithLifecycle()
+    val wallpaperTargets by viewModel.wallpaperTargets.collectAsStateWithLifecycle()
+    val homeActive = wallpaperTargets.home
     val pendingId by viewModel.pendingWallpaperId.collectAsStateWithLifecycle()
     val designs by viewModel.designs.collectAsStateWithLifecycle()
     val activeDesignId by viewModel.activeDesignId.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val liveSnapshot by viewModel.liveSnapshot.collectAsStateWithLifecycle()
-    val isWallpaperActive by viewModel.isWallpaperActive.collectAsStateWithLifecycle()
+    val isWallpaperActive = wallpaperTargets.lock
     val optionalFeatures by viewModel.optionalFeatures.collectAsStateWithLifecycle()
     val chargingAnimation = OptionalFeature.CHARGING_ANIMATION in optionalFeatures
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -127,7 +129,7 @@ internal fun LockCanvasApp(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.refreshWallpaperStatus()
+        viewModel.reconcileWallpaper()
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.flushDraft() }
@@ -162,19 +164,20 @@ internal fun LockCanvasApp(
                 restorableIds = restorableIds,
                 restoredIds = restoredIds,
                 loadPreviousVersion = viewModel::previousVersion,
+                wallpaperChange = wallpaperChange,
                 previousWallpaperId = previousWallpaperId,
+                wallpaperTargets = wallpaperTargets,
+                onRecheck = viewModel::reconcileWallpaper,
                 onUndoWallpaperSwitch = viewModel::undoWallpaperSwitch,
-                onRestore = viewModel::restorePrevious,
+                onRestore = { viewModel.restorePrevious(it, wallpaperTargets, activeDesignId) },
                 onBack = viewModel::openHome,
-                onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },
-                homeActive = homeActive,
+                onUse = { viewModel.applyPreview(it, wallpaperTargets, activeDesignId, launchWallpaperPicker) },
                 pendingId = pendingId,
                 saving = saving,
                 designs = designs,
                 activeDesignId = activeDesignId,
                 snapshot = liveSnapshot,
                 chargingAnimationEnabled = chargingAnimation,
-                isWallpaperActive = isWallpaperActive,
                 snackbarHostState = snackbarHostState,
                 onCreateNewClick = { viewModel.createNewDesignAndEdit() },
                 onOpenEditor = { design -> viewModel.openEditor(design) },
@@ -195,17 +198,16 @@ internal fun LockCanvasApp(
                 chargingAnimationEnabled = chargingAnimation,
                 liveSnapshot = liveSnapshot,
                 snackbarHostState = snackbarHostState,
-                onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker) },
+                onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker, wallpaperTargets, activeDesignId) },
+                wallpaperTargets = wallpaperTargets,
+                onRecheck = viewModel::reconcileWallpaper,
                 saving = saving,
-                homeActive = homeActive,
-                lockActive = isWallpaperActive,
                 savedDesign = designs.firstOrNull { it.id == editorState.design.id },
-                affectsActiveWallpaper = editorState.design.id == activeDesignId,
-                saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
+                saveAsCopy = (wallpaperTargets.protectActive || pendingId == activeDesignId) && editorState.hasUnsavedChanges &&
                     editorState.design.id == activeDesignId,
                 onBack = viewModel::leaveEditor,
                 onDiscard = viewModel::discardEditor,
-                onSave = { viewModel.saveCurrentDesign() },
+                onSave = { viewModel.saveCurrentDesign(expectedTargets = wallpaperTargets, activeId = activeDesignId) },
                 onRenameDesign = { name -> viewModel.renameDesign(name) },
                 onUndo = { viewModel.undo() },
                 onRedo = { viewModel.redo() },
@@ -256,7 +258,8 @@ internal fun LockCanvasApp(
             ScreenRoute.SettingsInfo -> SettingsInfoScreen(
                 snackbarHostState = snackbarHostState,
                 onBack = { viewModel.openHome() },
-                onResetToPresets = { viewModel.resetToPresets() },
+                wallpaperTargets = wallpaperTargets,
+                onResetToPresets = viewModel::resetToPresets,
                 optionalFeatures = optionalFeatures,
                 onSetOptionalFeature = viewModel::setOptionalFeature,
                 onOpenTodo = { todoFromSettings = true; viewModel.openTodo() },
@@ -276,6 +279,8 @@ internal fun LockCanvasApp(
                 when {
                     top && tab == StartPage.Guide -> pages.SaveableStateProvider("guide") {
                         GuideScreen(
+                            wallpaperPending = pendingId != null,
+                            lockActive = isWallpaperActive, homeActive = homeActive,
                             snapshot = liveSnapshot,
                             onSettings = viewModel::openSettingsInfo,
                             onHistory = { select(StartPage.History) },

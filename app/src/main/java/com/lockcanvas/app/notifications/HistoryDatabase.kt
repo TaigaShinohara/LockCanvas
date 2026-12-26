@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.CancellationSignal
 
 internal const val DAY = 86_400_000L
 
@@ -73,6 +74,7 @@ data class HistoryCounts(
     val nextExpiry: Long? = null,
     val heldUntil: Long? = null,
     val nextShortening: Long? = null,
+    val nextHeldNormalExpiry: Long? = null,
 ) {
     operator fun plus(other: HistoryCounts) = HistoryCounts(
         total + other.total, summaries + other.summaries, held + other.held,
@@ -82,6 +84,7 @@ data class HistoryCounts(
         listOfNotNull(nextExpiry, other.nextExpiry).minOrNull(),
         listOfNotNull(heldUntil, other.heldUntil).maxOrNull(),
         listOfNotNull(nextShortening, other.nextShortening).minOrNull(),
+        listOfNotNull(nextHeldNormalExpiry, other.nextHeldNormalExpiry).minOrNull(),
     )
 }
 
@@ -93,6 +96,20 @@ data class HistoryGap(
 )
 
 internal data class Source(val packageName: String, val textAllowed: Boolean)
+
+internal data class HistoryCriteria(
+    val app: String? = null,
+    val held: Boolean = false,
+    val removed: Boolean = false,
+    val uncertain: Boolean = false,
+    val updated: TimeSpan? = null,
+    val trend: TrendSelection? = null,
+) {
+    fun includes(row: HistoryRow, now: Long) =
+        row.expiresAt > now && (!held || row.held) && (app == null || row.packageName == app) &&
+            (!removed || if (uncertain) row.absent || row.unknown else row.reason != null) &&
+            (updated == null || row.updatedAt in updated) && (trend == null || trend.includes(row, now))
+}
 
 internal data class Consent(
     val id: Int = 1,
@@ -215,10 +232,14 @@ internal class HistoryDao(
     private val db get() = helper.writableDatabase
     private val expired = "((heldAt IS NULL AND normalExpiry<=?) OR createdAt<=?)"
 
-    private fun <T> read(sql: String, vararg args: String, convert: Cursor.() -> T): List<T> =
-        db.rawQuery(sql, args).use { cursor ->
+    private fun <T> read(
+        sql: String, vararg args: String, signal: CancellationSignal? = null, convert: Cursor.() -> T,
+    ): List<T> {
+        signal?.throwIfCanceled()
+        return db.rawQuery(sql, args, signal).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.convert()) }
         }
+    }
 
     private fun Cursor.number(name: String): Long? {
         val index = getColumnIndexOrThrow(name)
@@ -344,7 +365,10 @@ internal class HistoryDao(
         read("SELECT * FROM HistoryRow ORDER BY updatedAt DESC, id DESC") { readHistoryRow() }
 
     // Keyset rather than OFFSET. Explicit first comparison permits an index seek on old SQLite.
-    fun page(now: Long, after: HistoryRow? = null, limit: Int = 50, query: String = ""): List<HistoryRow> {
+    fun page(
+        now: Long, after: HistoryRow? = null, limit: Int = 50, query: String = "",
+        criteria: HistoryCriteria = HistoryCriteria(), signal: CancellationSignal? = null,
+    ): List<HistoryRow> {
         require(limit in 1..256)
         if (!useKeyset) {
             val all = rows().filter { it.expiresAt > now }
@@ -352,34 +376,62 @@ internal class HistoryDao(
             return all.asSequence().filter {
                 after == null || it.updatedAt < after.updatedAt ||
                     (it.updatedAt == after.updatedAt && it.id < after.id)
-            }.filterNot { it.summary && !it.held && it.groupId in children }.take(limit).toList()
+            }.filterNot { it.summary && !it.held && it.groupId in children }
+                .filter { criteria.includes(it, now) }.take(limit).toList()
         }
         val cutoff = now - 30 * DAY
         val before = if (after == null) "" else
             "AND r.updatedAt<=${after.updatedAt} AND (r.updatedAt<${after.updatedAt} OR r.id<${after.id})"
-        // Only a literal, case-invariant Japanese substring can reject candidates.
+        // Only a literal, case-invariant substring can reject candidates.
         // Mixed or case-sensitive scripts still use the Kotlin comparison for the full term.
-        val literal = japanese.find(query)?.value
+        val literal = literalPart.find(query.trim())?.value
         val predicate = if (literal == null) "" else """
             AND (instr(r.label, ?1) OR (r.textAllowed=1 AND (
                 instr(r.title, ?1) OR instr(r.body, ?1) OR
                 (r.heldAt IS NOT NULL AND (instr(r.heldTitle, ?1) OR instr(r.heldBody, ?1)))
             )))
         """
+        val scope = buildString {
+            if (criteria.app != null) append(" AND r.packageName=?")
+            if (criteria.held) append(" AND r.heldAt IS NOT NULL")
+            if (criteria.removed) append(if (criteria.uncertain)
+                " AND (r.unknown=1 OR (r.active=0 AND r.reason IS NULL))" else " AND r.reason IS NOT NULL")
+            criteria.updated?.let { append(" AND r.updatedAt>=${it.start} AND r.updatedAt<${it.end}") }
+            criteria.trend?.let { append(" AND ${it.predicate(now)}") }
+        }
         return read("""
             SELECT r.* FROM HistoryRow r
             WHERE (r.heldAt IS NOT NULL OR r.normalExpiry>$now) AND r.createdAt>$cutoff
-              $before $predicate
+              $before $predicate $scope
               AND (r.summary=0 OR r.heldAt IS NOT NULL OR NOT EXISTS (
                 SELECT 1 FROM HistoryRow child
                 WHERE child.groupId=r.groupId AND child.summary=0 AND child.createdAt>$cutoff
                   AND (child.heldAt IS NOT NULL OR child.normalExpiry>$now)
               ))
             ORDER BY r.updatedAt DESC, r.id DESC LIMIT $limit
-        """, *listOfNotNull(literal).toTypedArray()) { readHistoryRow() }
+        """, *listOfNotNull(literal, criteria.app).toTypedArray(), signal = signal) { readHistoryRow() }
     }
 
-    private val japanese = Regex("[ぁ-ゖァ-ヺ一-鿿ー]+")
+    private val literalPart = Regex("[ぁ-ゖァ-ヺ一-鿿ー0-9_!%+]+")
+
+    private fun List<TimeSpan>.createdWithin() = joinToString(" OR ", "(", ")") {
+        "(r.createdAt>=${it.start} AND r.createdAt<${it.end})"
+    }
+
+    private fun TrendSelection.predicate(now: Long) =
+        "r.summary=0 AND r.normalExpiry>$now AND r.createdAt<=$now AND ${spans.createdWithin()}"
+
+    /** No text, titles, notification identifiers or order of events are read for trends. */
+    fun trends(window: TrendWindow, now: Long, signal: CancellationSignal? = null): List<SenderTrend> {
+        val columns = TimeBand.entries.joinToString { "SUM(${window.bands.getValue(it).createdWithin()})" }
+        return read("""
+            SELECT r.packageName, $columns FROM HistoryRow r
+            WHERE ${TrendSelection(window).predicate(now)} AND r.createdAt>${now - 30 * DAY}
+            GROUP BY r.packageName ORDER BY COUNT(*) DESC, r.packageName
+        """, signal = signal) {
+            SenderTrend(getString(0), TimeBand.entries.associateWith { getInt(it.ordinal + 1) })
+        }
+    }
 
     private fun referenceCounts(now: Long) = rows().filter { it.expiresAt > now }
         .groupBy { it.packageName }.mapValues { (_, entries) ->
@@ -390,6 +442,7 @@ internal class HistoryDao(
                 shortening.size, shortening.count { it.textAllowed }, shortening.count { it.summary },
                 held.count { it.textAllowed }, entries.minOf { it.expiresAt }, held.maxOfOrNull { it.expiresAt },
                 entries.filter { !it.held && it.createdAt > now - DAY }.minOfOrNull { it.createdAt + DAY },
+                held.filter { it.normalExpiry > now }.minOfOrNull { it.normalExpiry },
             )
         }
 
@@ -401,13 +454,14 @@ internal class HistoryDao(
                SUM(heldAt IS NOT NULL AND textAllowed=1),
                MIN(CASE WHEN heldAt IS NULL THEN normalExpiry ELSE createdAt+${30 * DAY} END),
                MAX(CASE WHEN heldAt IS NOT NULL THEN createdAt+${30 * DAY} END),
-               MIN(CASE WHEN heldAt IS NULL AND createdAt>${now - DAY} THEN createdAt+$DAY END)
+               MIN(CASE WHEN heldAt IS NULL AND createdAt>${now - DAY} THEN createdAt+$DAY END),
+               MIN(CASE WHEN heldAt IS NOT NULL AND normalExpiry>$now THEN normalExpiry END)
         FROM HistoryRow WHERE (heldAt IS NOT NULL OR normalExpiry>$now) AND createdAt>${now - 30 * DAY}
         GROUP BY packageName
     """) {
         getString(0) to HistoryCounts(getInt(1), getInt(2), getInt(3), getInt(4), getInt(5),
             getInt(6), getInt(7), getInt(8), getLong(9), if (isNull(10)) null else getLong(10),
-            if (isNull(11)) null else getLong(11))
+            if (isNull(11)) null else getLong(11), if (isNull(12)) null else getLong(12))
     }.toMap()
 
     fun configure(days: Int, now: Long) {
@@ -423,6 +477,16 @@ internal class HistoryDao(
     }
 
     fun unresolved() = read("SELECT * FROM HistoryRow WHERE active=1 OR unknown=1") { readHistoryRow() }
+
+    fun activeKeys(id: Long?, pkg: String?): List<String> {
+        val where = when {
+            id != null -> " AND id=?"
+            pkg != null -> " AND packageName=?"
+            else -> ""
+        }
+        return read("SELECT matchId FROM HistoryRow WHERE active=1$where",
+            *listOfNotNull(id?.toString() ?: pkg).toTypedArray()) { getString(0) }
+    }
 
     fun clear(packageName: String? = null) {
         if (packageName == null) db.delete("HistoryRow", null, null)

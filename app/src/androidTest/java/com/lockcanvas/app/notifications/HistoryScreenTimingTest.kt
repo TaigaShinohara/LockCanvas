@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.lockcanvas.app.BuildConfig
 import com.lockcanvas.app.HistoryActivity
+import com.lockcanvas.app.ui.history.HistoryDrawTiming
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -24,7 +25,7 @@ class HistoryScreenTimingTest {
         ui.waitUntil(15_000) { store.state.value.revision > 0 }
         val fixture = "com.lockcanvas.fixture"
         check(!store.state.value.access && !store.state.value.recording)
-        HistoryDatabase(ui.activity).use { db ->
+        HistoryDatabase(ui.activity).useForTest { db ->
             val dao = db.history()
             val original = dao.sources()
             check(original.all { it.packageName.startsWith(fixture) } && dao.rows().isEmpty())
@@ -66,25 +67,47 @@ class HistoryScreenTimingTest {
                     }
                     val search = mutableListOf<Long>()
                     val initial = mutableListOf<Long>()
+                    val inputToEmpty = mutableListOf<Long>()
+                    val inputToRows = mutableListOf<Long>()
                     var peak = 0L
                     ui.runOnIdle { ui.activity.window.addOnFrameMetricsAvailableListener(observer, Handler(Looper.getMainLooper())) }
                     try {
                         repeat(30) {
                             fun time(query: String, label: String): Long {
+                                var input = 0L
+                                var drawn = 0L
+                                ui.runOnIdle {
+                                    HistoryDrawTiming.input = { input = SystemClock.elapsedRealtimeNanos() }
+                                    HistoryDrawTiming.draw = { empty ->
+                                        if (input != 0L && drawn == 0L && empty == (label == none)) {
+                                            drawn = SystemClock.elapsedRealtimeNanos()
+                                        }
+                                    }
+                                }
                                 val start = SystemClock.elapsedRealtimeNanos()
                                 ui.onNode(hasSetTextAction()).performTextReplacement(query)
-                                waitFor(label)
-                                return (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                                // Wait for draw without traversing Semantics mid-layout. Repeated
+                                // fetches on the test thread race SnapshotStateObserver under load.
+                                ui.waitUntil(30_000) { ui.runOnUiThread { drawn >= input && input > 0 } }
+                                ui.onNodeWithText(label).assertIsDisplayed()
+                                val elapsed = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                                (if (label == none) inputToEmpty else inputToRows).add((drawn - input) / 1_000_000)
+                                return elapsed
                             }
                             search.add(time("該当なし", none))
                             initial.add(time("", first))
                             peak = maxOf(peak, Debug.getPss())
                         }
                     } finally {
-                        ui.runOnIdle { ui.activity.window.removeOnFrameMetricsAvailableListener(observer) }
+                        ui.runOnUiThread {
+                            HistoryDrawTiming.input = null
+                            HistoryDrawTiming.draw = null
+                            ui.activity.window.removeOnFrameMetricsAvailableListener(observer)
+                        }
                     }
                     fun stats(times: List<Long>) = times.sorted().let { "${(it[14]+it[15])/2}/${it[28]}/${it.last()}" }
                     Log.i("HistoryBench", "UI n=$size runs=30 first=${stats(initial)} search=${stats(search)} " +
+                        "drawFirst=${stats(inputToRows)} drawSearch=${stats(inputToEmpty)} " +
                         "slow=$slow frames=$frames dropped=$dropped sampledPssKiB=$peak")
                     db.runInTransaction { dao.clear(fixture) }
                     store.refresh()

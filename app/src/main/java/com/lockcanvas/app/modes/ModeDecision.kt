@@ -31,7 +31,7 @@ internal fun decide(
     registration: Registration, activity: ActivityState, inside: Boolean, confirmed: Boolean,
     dueStart: Boolean, releaseScheduled: Boolean,
 ): Request = when {
-    !inside && activity == ActivityState.ACTIVE && registration in
+    (!inside || !releaseScheduled) && activity == ActivityState.ACTIVE && registration in
         setOf(Registration.ENABLED, Registration.LEGACY, Registration.PENDING) -> Request.STOP
     // Newly created rules can have no condition yet. The user's explicit
     // confirmation can initialize them as inactive before their first window.

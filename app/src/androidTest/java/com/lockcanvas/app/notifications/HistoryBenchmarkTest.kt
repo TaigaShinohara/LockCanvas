@@ -15,7 +15,9 @@ class HistoryBenchmarkTest {
         val repeats = InstrumentationRegistry.getArguments().getString("historyRepeats")
             ?.toIntOrNull()?.coerceIn(1, 100) ?: 30
         val now = 40 * DAY
-        for (size in listOf(1_000, 10_000)) HistoryDatabase(app, null).use { db ->
+        val sizes = if (InstrumentationRegistry.getArguments().getString("stress") == "yes")
+            listOf(100, 5_000, 30_000, 50_000) else listOf(1_000, 10_000)
+        for (size in sizes) HistoryDatabase(app, null).useForTest { db ->
             val dao = db.history()
             db.runInTransaction {
                 repeat(size) { i ->

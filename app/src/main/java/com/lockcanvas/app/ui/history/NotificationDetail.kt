@@ -11,6 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lockcanvas.app.data.FeatureSettings
+import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.quick.QuickNotifications
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.lockcanvas.app.notifications.*
@@ -33,9 +37,27 @@ internal fun ConfirmRemoval(message: String, cancel: () -> Unit, confirm: () -> 
     )
 }
 
+internal fun remainingHold(expiresAt: Long, now: Long): String {
+    val left = expiresAt - now
+    return when {
+        left <= 0 -> "期限切れ"
+        left < 60_000L -> "残り1分未満"
+        left < 3_600_000L -> "残り${left / 60_000}分"
+        left < DAY -> "残り${left / 3_600_000}時間"
+        else -> "残り${left / DAY}日"
+    }
+}
+
 @Composable
-internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long) {
-    var confirm by remember { mutableStateOf(false) }
+internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long, afterTodo: Boolean = false) {
+    var confirm by remember(row.id, row.heldAt) { mutableStateOf(false) }
+    val past = row.normalExpiry <= now
+    val action = if (past) "期限切れの記録を消す" else "履歴に戻す"
+    val label = when {
+        !row.held -> "あとで（${(row.createdAt + 30 * DAY).stamp()}まで）"
+        afterTodo -> "保留を終える（$action）"
+        else -> "$action · ${remainingHold(row.expiresAt, now)}"
+    }
     TextButton(
         onClick = {
             when {
@@ -45,11 +67,8 @@ internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long) {
             }
         },
         modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)
-    ) {
-        val until = (row.createdAt + 30 * DAY).stamp()
-        Text(if (row.held) "確認を終える（あとで · $until まで）" else "あとで（$until まで）")
-    }
-    if (confirm) ConfirmRemoval("通常の期限を過ぎています。「確認を終える」と、この「あとで」1件を消去します。",
+    ) { Text(label) }
+    if (confirm) ConfirmRemoval("通常の保存期限を過ぎたため、保留を終えるとこの記録1件が消えます。ToDoには影響しません。",
         { confirm = false }) {
         store.release(row.id, true, row)
         confirm = false
@@ -127,7 +146,7 @@ private fun QuietShortcut(store: CaptureStore, row: HistoryRow, choice: ChannelC
 }
 
 @Composable
-internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long, query: String, channelChoice: ChannelChoice) {
+internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long, query: String, channelChoice: ChannelChoice, todo: ManualTodoState) {
     val scope = rememberCoroutineScope()
     val activity = checkNotNull(LocalActivity.current)
     var confirm by remember { mutableStateOf(false) }
@@ -141,10 +160,11 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long,
     ) {
         Text(row.label, style = MaterialTheme.typography.headlineSmall)
         Text(row.packageName, style = MaterialTheme.typography.bodyMedium)
-        Text("投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
+        Text("初回記録　${row.createdAt.stamp()}\n投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
         if (query.isNotBlank()) row.matchSource(query)?.let { Text(it) }
         if (row.held) {
-            ManualTodo()
+            Text("通常の保存期限　${row.normalExpiry.stamp()}", style = MaterialTheme.typography.bodySmall)
+            ManualTodo(store, row, now, todo)
             SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated)
         }
         SavedText("最新", row.textAllowed, row.title, row.body, row.truncated)
@@ -191,15 +211,36 @@ private fun SavedText(heading: String, allowed: Boolean, title: String?, body: S
     }
 }
 
+/** Memory only. Dropped with the selected record or authenticated session. */
+internal class ManualTodoState {
+    var editing by mutableStateOf(false)
+    var added by mutableStateOf(false)
+    var decided by mutableStateOf(false)
+}
+
+@Composable
+private fun ManualTodo(store: CaptureStore, row: HistoryRow, now: Long, todo: ManualTodoState) = with(todo) {
+    if (added) {
+        Text("ToDoに追加しました。「あとで」にも残っています。")
+        if (!decided) {
+            Button(onClick = { decided = true }) { Text("保留も残す") }
+            HoldButton(store, row, now, afterTodo = true)
+        }
+    } else OutlinedButton(onClick = { editing = true }) { Text("ToDoを手入力") }
+}
+
 /** Never pass a notification, row ID or initial text to the ToDo editor. */
 @Composable
-private fun ManualTodo() {
+internal fun ManualTodoDialog(todo: ManualTodoState) = with(todo) {
     val activity = checkNotNull(LocalActivity.current)
-    var editing by remember { mutableStateOf(false) }
-    var added by remember { mutableStateOf(false) }
-    if (added) Text("ToDoに追加しました。「あとで」にも残っています。")
-    else OutlinedButton(onClick = { editing = true }) { Text("ToDoを手入力") }
-    if (!editing) return
+    val enabled by FeatureSettings.getInstance(activity).enabled.collectAsStateWithLifecycle()
+    val disclosure = when {
+        OptionalFeature.QUICK_NOTIFICATION !in enabled || !QuickNotifications.hasPostPermission(activity) ->
+            "現在、ToDoの通知はオフです。"
+        OptionalFeature.QUICK_TODO_ON_LOCKSCREEN in enabled ->
+            "現在、ロック画面の通知にToDoの内容を表示する設定です。"
+        else -> "現在、通知には件数だけが表示されます。"
+    }
     var title by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
@@ -209,8 +250,8 @@ private fun ManualTodo() {
         onDismissRequest = { if (!busy) editing = false },
         title = { Text("ToDoを手入力") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("通知内容はコピーしません。入力した内容は別に保存され、ToDoの通知設定に従って表示されます。")
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("通知内容はコピーしません。この端末のLockCanvasのToDoに別に保存します。$disclosure")
                 OutlinedTextField(title, { title = it.take(TodoOps.MAX_TITLE_LENGTH) },
                     singleLine = true, enabled = !busy, label = { Text("すること") })
                 if (error) Text("追加できませんでした。件数や空き容量を確認してください。")
@@ -219,6 +260,7 @@ private fun ManualTodo() {
         dismissButton = { TextButton(onClick = { editing = false }, enabled = !busy) { Text("キャンセル") } },
         confirmButton = {
             TextButton(enabled = !busy && TodoOps.normalizeTitle(title).isNotEmpty(), onClick = {
+                if (busy) return@TextButton
                 busy = true
                 scope.launch {
                     added = try { TodoRepository.getInstance(activity).add(title) }

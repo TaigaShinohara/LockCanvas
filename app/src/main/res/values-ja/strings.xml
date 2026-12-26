@@ -9,7 +9,6 @@
     <string name="event_disabled">予定の表示はオフ</string>
     <string name="event_all_day">%1$s 終日</string>
     <string name="weather_unavailable">天気を取得できません</string>
-    <string name="weather_disabled">天気の表示はオフ</string>
     <string name="weather_clear">晴れ</string>
     <string name="weather_cloudy">くもり</string>
     <string name="weather_rain">雨</string>
@@ -69,4 +68,9 @@
     <string name="quick_perm_denied_text">この機能を使うには、アプリの通知設定で LockCanvas の通知を許可してください。許可しなくてもほかの機能は使えます</string>
     <string name="quick_perm_open_settings">設定を開く</string>
     <string name="history_search">通知を探す</string>
+    <string name="widget_calendar_permission">予定の許可が必要です</string>
+    <string name="widget_location_permission">位置情報の許可が必要です</string>
+    <string name="widget_event_failed">予定を取得できません</string>
+    <string name="widget_updated">更新 %1$s</string>
+    <string name="todo_failed">追加できませんでした。件数や空き容量を確認してください。</string>
 </resources>

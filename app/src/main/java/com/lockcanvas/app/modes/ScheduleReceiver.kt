@@ -219,7 +219,8 @@ internal class ScheduleRule(private val context: Context) {
     fun recoverOnReturn() = synchronized(lock) {
         val current = inspect()
         if (current.activity == ActivityState.ACTIVE && !current.blocked &&
-            (current.recoverable || (current.verified && !prefs.contains("token"))) &&
+            (current.recoverable || (current.verified &&
+                (!prefs.contains("token") || prefs.getLong("due", -1) < System.currentTimeMillis()))) &&
             prefs.getInt("retry", 0) == 0) {
             runCatching { reconcile(ZonedDateTime.now()) }
                 .onFailure { record(ZonedDateTime.now(), "終了の予約を確認できません") }

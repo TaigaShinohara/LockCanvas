@@ -76,7 +76,7 @@ class HistoryCountsTest {
             ui.waitUntil(10_000) { store.state.value.stale }
             val active = listed().toSet()
             val state = store.state.value
-            HistoryDatabase(ui.activity).use { db ->
+            HistoryDatabase(ui.activity).useForTest { db ->
                 val dao = db.history()
                 val salt = requireNotNull(dao.consent()).salt
                 val rows = dao.rows()

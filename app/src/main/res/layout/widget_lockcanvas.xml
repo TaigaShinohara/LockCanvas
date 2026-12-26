@@ -2,12 +2,14 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:id="@+id/widget_root"
     android:background="@drawable/widget_bg"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:padding="6dp">
 
     <TextClock
+        android:id="@+id/widget_date"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:format12Hour="M月d日 (EEE)"
@@ -18,6 +20,7 @@
     <TextClock
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:id="@+id/widget_time"
         android:format12Hour="H:mm"
         android:format24Hour="H:mm"
         android:textColor="#F8FAFC"
@@ -36,7 +39,7 @@
         android:id="@+id/widget_event"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="#F8FAFC"
@@ -48,12 +51,15 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:textColor="#C4B5FD"
+        android:maxLines="1"
+        android:ellipsize="end"
         android:textSize="12sp" />
 
     <LinearLayout
+        android:id="@+id/widget_top"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="4dp"
         android:orientation="horizontal">
 
         <TextView
@@ -61,9 +67,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_btn"
-            android:paddingLeft="16dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
             android:paddingTop="8dp"
-            android:paddingRight="16dp"
+            android:paddingRight="8dp"
             android:paddingBottom="8dp"
             android:text="@string/widget_torch_off"
             android:textColor="#F8FAFC"
@@ -76,9 +84,11 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
             android:background="@drawable/widget_btn"
-            android:paddingLeft="16dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
             android:paddingTop="8dp"
-            android:paddingRight="16dp"
+            android:paddingRight="8dp"
             android:paddingBottom="8dp"
             android:text="@string/widget_open_app"
             android:textColor="#F8FAFC"
@@ -87,9 +97,10 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/widget_bottom"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:orientation="horizontal">
 
         <TextView
@@ -97,9 +108,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_btn"
-            android:paddingLeft="16dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
             android:paddingTop="8dp"
-            android:paddingRight="16dp"
+            android:paddingRight="8dp"
             android:paddingBottom="8dp"
             android:text="@string/widget_camera"
             android:textColor="#F8FAFC"
@@ -112,13 +125,103 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
             android:background="@drawable/widget_btn"
-            android:paddingLeft="16dp"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
             android:paddingTop="8dp"
-            android:paddingRight="16dp"
+            android:paddingRight="8dp"
             android:paddingBottom="8dp"
             android:text="@string/widget_timer"
             android:textColor="#F8FAFC"
             android:textSize="13sp"
             android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/widget_compact"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="4dp"
+        android:visibility="gone"
+        android:orientation="horizontal">
+        <ImageButton
+            android:id="@+id/widget_torch_icon"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_torch_off"
+            android:src="@drawable/ic_tile_torch" />
+        <ImageButton
+            android:id="@+id/widget_open_icon"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_open_app"
+            android:src="@drawable/ic_widget_open" />
+        <ImageButton
+            android:id="@+id/widget_camera_icon"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_camera"
+            android:src="@drawable/ic_widget_camera" />
+        <ImageButton
+            android:id="@+id/widget_timer_icon"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_timer"
+            android:src="@drawable/ic_widget_timer" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/widget_narrow_top"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="0dp"
+        android:visibility="gone"
+        android:orientation="horizontal">
+        <ImageButton
+            android:id="@+id/widget_torch_narrow"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_torch_off"
+            android:src="@drawable/ic_tile_torch" />
+        <ImageButton
+            android:id="@+id/widget_open_narrow"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_open_app"
+            android:src="@drawable/ic_widget_open" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/widget_narrow_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="0dp"
+        android:visibility="gone"
+        android:orientation="horizontal">
+        <ImageButton
+            android:id="@+id/widget_camera_narrow"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_camera"
+            android:src="@drawable/ic_widget_camera" />
+        <ImageButton
+            android:id="@+id/widget_timer_narrow"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn"
+            android:contentDescription="@string/widget_timer"
+            android:src="@drawable/ic_widget_timer" />
     </LinearLayout>
 </LinearLayout>

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.lockcanvas.app.ui.guide
 
 import android.app.TimePickerDialog
@@ -89,7 +91,7 @@ internal fun SchedulePreview() {
             Text(if (registered == schedule) "登録済みの時間帯" else "プレビュー・未適用",
                 style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text("毎日　" + schedule.description(), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { pick(start) { start = it } }) { Text("開始を変更") }
                 TextButton(onClick = { pick(end) { end = it } }) { Text("終了を変更") }
             }
@@ -163,6 +165,7 @@ private fun RuleChoice(schedule: QuietSchedule, now: LocalTime, onStatus: (ModeS
         TextButton(onClick = { details = !details }) { Text(if (details) "詳細を閉じる" else "他のモードへの影響と解除方法") }
         if (details) Text("ほかのモードは変更しません。登録したルールはここで削除できます。端末のモードからも停止できます。省電力中は切り替えが遅れる場合があります。")
         Column(Modifier.bringIntoViewRequester(actions)) {
+            if (registration == Registration.NO_ACCESS && !existing) Text("プレビュー・未適用。許可後も登録には確認が必要です。")
             when {
                 registration == Registration.NO_ACCESS -> OutlinedButton(onClick = {
                     error = runCatching {

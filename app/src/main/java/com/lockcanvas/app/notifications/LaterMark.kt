@@ -19,9 +19,14 @@ internal object LaterMark {
         choice.value ?: prefs(context).getBoolean("enabled", false).also { choice.compareAndSet(null, it) }
 
     fun set(context: Context, value: Boolean) {
+        if (!value) invalidate()
         choice.value = value
         prefs(context).edit().putBoolean("enabled", value).apply()
         if (value) CaptureStore.get(context).refresh()
+    }
+
+    fun invalidate() {
+        until.value = 0L
     }
 
     fun update(state: CaptureState) {

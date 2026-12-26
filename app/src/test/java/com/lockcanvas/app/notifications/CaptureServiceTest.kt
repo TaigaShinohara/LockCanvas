@@ -50,7 +50,11 @@ class CaptureServiceTest {
         assertTrue(awaitWrites().recording)
         service.onNotificationPosted(post())
         assertTrue(awaitWrites().rows.isEmpty())
-        store.receive(service, original, 2)
+        store.receive(service, original, 2) // old removal cannot release the updated posting
+        val latestExisting = post()
+        service.onNotificationPosted(latestExisting)
+        assertTrue(awaitWrites().rows.isEmpty())
+        store.receive(service, latestExisting, 2)
         val fresh = post()
         shadowOf(service).addActiveNotification(fresh)
         service.onNotificationPosted(fresh)

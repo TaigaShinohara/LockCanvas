@@ -44,6 +44,16 @@ class DesignBundleTest {
         assertEquals("", (local.elements.single() as ImageElement).uriString)
     }
 
+    @Test fun incompletePhotosCannotBecomeSavedWorks() {
+        val design = designWithPhoto()
+        assertTrue(runCatching { DesignBundle.encode(design, requireAll = true) { null } }.isFailure)
+        val absent = DesignBundle.decode(DesignBundle.encode(design) { null }) as DesignBundle.Decoded.Ok
+        assertEquals(null, DesignBundle.importComplete(absent) { error("missing bytes") })
+        val valid = DesignBundle.decode(DesignBundle.encode(design) { photo }) as DesignBundle.Decoded.Ok
+        assertEquals(null, DesignBundle.importComplete(valid) { null })
+        assertTrue(DesignBundle.importComplete(valid) { "file:///mine/img_test.webp" } != null)
+    }
+
     @Test
     fun presetsSurviveRoundTrip() {
         PresetDesigns.all().forEach { preset ->

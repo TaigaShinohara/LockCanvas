@@ -45,19 +45,24 @@ private fun QuickAddTodoDialog(onFinished: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
 
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     fun submit() {
+        if (busy) return
         if (TodoOps.normalizeTitle(title).isEmpty()) {
             onFinished()
             return
         }
+        busy = true
         scope.launch {
-            TodoRepository.getInstance(context).add(title)
-            onFinished()
+            failed = try { !TodoRepository.getInstance(context).add(title) } catch (_: java.io.IOException) { true }
+            busy = false
+            if (!failed) onFinished()
         }
     }
 
     AlertDialog(
-        onDismissRequest = onFinished,
+        onDismissRequest = { if (!busy) onFinished() },
         title = { Text(stringResource(R.string.todo_add_title)) },
         text = {
             // The text field lives in the dialog window, so request focus from inside this
@@ -65,7 +70,8 @@ private fun QuickAddTodoDialog(onFinished: () -> Unit) {
             // modifier is attached and throws IllegalStateException.
             LaunchedEffect(Unit) { focus.requestFocus() }
             OutlinedTextField(
-                value = title,
+                value = title, enabled = !busy, isError = failed,
+                supportingText = if (failed) {{ Text(stringResource(R.string.todo_failed)) }} else null,
                 onValueChange = { title = it.take(TodoOps.MAX_TITLE_LENGTH) },
                 singleLine = true,
                 placeholder = { Text(stringResource(R.string.todo_add_hint)) },
@@ -74,7 +80,7 @@ private fun QuickAddTodoDialog(onFinished: () -> Unit) {
                 modifier = Modifier.focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { submit() }) { Text(stringResource(R.string.todo_add_button)) } },
-        dismissButton = { TextButton(onClick = onFinished) { Text(stringResource(R.string.todo_cancel)) } },
+        confirmButton = { TextButton(enabled = !busy, onClick = { submit() }) { Text(stringResource(R.string.todo_add_button)) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onFinished) { Text(stringResource(R.string.todo_cancel)) } },
     )
 }

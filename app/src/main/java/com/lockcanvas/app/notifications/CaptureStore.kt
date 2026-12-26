@@ -9,6 +9,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.UserManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService.RankingMap
@@ -16,6 +18,9 @@ import android.service.notification.StatusBarNotification
 import com.lockcanvas.app.BuildConfig
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +52,10 @@ data class CaptureState(
     val gap get() = gaps.isNotEmpty()
 }
 
+// Invalidation during an in-flight SQLite write rolls back only that callback.
+// Its owner (stop, policy change, disconnect) records the reason for the gap.
+private class CallbackInvalidated : RuntimeException()
+
 private data class Session(
     val generation: Long,
     val targets: Map<String, Boolean>,
@@ -56,6 +65,10 @@ private data class Session(
     // Accessed by listener callbacks before extracting fields. Unlike blocked,
     // this also includes existing metadata-only rows when text is first enabled.
     val noText: MutableSet<String>,
+    // Listener callbacks are serialized by receive(). Keep the latest posting
+    // time even after erasure, until that exact incarnation is reported gone.
+    val postingTimes: MutableMap<String, Long>,
+    val ambiguous: MutableSet<String> = mutableSetOf(),
 )
 
 /** Single writer. Permission changes invalidate callbacks synchronously, even
@@ -63,8 +76,13 @@ private data class Session(
 class CaptureStore private constructor(private val app: android.app.Application) {
     companion object {
         @Volatile private var instance: CaptureStore? = null
-        fun get(context: Context): CaptureStore = instance ?: synchronized(this) {
-            instance ?: CaptureStore(context.applicationContext as android.app.Application).also { instance = it }
+        fun get(context: Context): CaptureStore {
+            val app = context.applicationContext as android.app.Application
+            // A new application (including a fresh Android test sandbox) must
+            // never inherit a prior application's listener, session or DB.
+            return instance?.takeIf { it.app === app } ?: synchronized(this) {
+                instance?.takeIf { it.app === app } ?: CaptureStore(app).also { instance = it }
+            }
         }
     }
 
@@ -128,6 +146,8 @@ class CaptureStore private constructor(private val app: android.app.Application)
     private fun runTask(block: () -> Unit) {
         try {
             block()
+        } catch (_: CallbackInvalidated) {
+            // The callback barrier already queued reconciliation.
         } catch (_: Exception) {
             // Leave an unclosed interval durable even if writing the gap itself fails.
             session = null
@@ -186,7 +206,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
         publish()
     }
 
-    private fun publish(inserted: Boolean = false, stale: Boolean = false) {
+    private fun publish(inserted: Boolean = false, stale: Boolean = false, groupChanged: Boolean = false) {
         val c = dao.consent() ?: Consent()
         val granted = access()
         val now = System.currentTimeMillis()
@@ -195,7 +215,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
         val counts = byApp.values.fold(HistoryCounts(), HistoryCounts::plus)
         val targets = dao.sources().associate { it.packageName to it.textAllowed }
         val recording = c.running && granted && session?.generation == epoch.get()
-        val appendOnly = inserted && previous.counts.total + 1 == counts.total &&
+        val appendOnly = inserted && !groupChanged && previous.counts.total + 1 == counts.total &&
             previous.access == granted && previous.recording == recording
         mutable.value = CaptureState(
             // Test fixtures observe the first page without a UI. Shipping builds
@@ -206,7 +226,8 @@ class CaptureStore private constructor(private val app: android.app.Application)
             revision = previous.revision + 1,
             contents = previous.contents + if (appendOnly) 0 else 1,
             arrivals = previous.arrivals + if (inserted) 1 else 0,
-            counts = counts, byApp = byApp, nextExpiry = counts.nextExpiry, stale = stale,
+            counts = counts, byApp = byApp, stale = stale,
+            nextExpiry = listOfNotNull(counts.nextExpiry, counts.nextHeldNormalExpiry).minOrNull(),
             sessionAt = c.sessionAt.takeIf { recording },
             targets = targets,
             candidates = installed + (if (granted) observed else emptyMap()) +
@@ -217,7 +238,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
         )
         LaterMark.update(mutable.value)
         expiry?.cancel(false)
-        expiry = listOfNotNull(counts.nextExpiry, counts.nextShortening).minOrNull()?.let {
+        expiry = listOfNotNull(mutable.value.nextExpiry, counts.nextShortening).minOrNull()?.let {
             worker.schedule({ runTask { reconcile() } }, maxOf(1L, it - now), TimeUnit.MILLISECONDS)
         }
     }
@@ -239,15 +260,17 @@ class CaptureStore private constructor(private val app: android.app.Application)
         done(fault)
     }
 
+    @Synchronized
     internal fun connected(service: CaptureService) {
         listener = service
         epoch.incrementAndGet()
         session = null
         worker.execute {
             runTask {
-                if (access()) {
+                if (listener === service && access()) {
+                    val rankings = service.currentRanking
                     observed = service.activeNotifications.orEmpty()
-                        .filter { it.personal(app.packageName) && !it.protectedContent() }
+                        .filter { it.personal(app.packageName) && !it.protectedContent(rankings) }
                         .map { it.packageName }.distinct().associateWith { label(it) }
                 }
                 reconcile()
@@ -255,6 +278,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
         }
     }
 
+    @Synchronized
     internal fun disconnected(service: CaptureService) {
         if (listener !== service) return
         listener = null
@@ -270,18 +294,53 @@ class CaptureStore private constructor(private val app: android.app.Application)
         boundary(targets.toMap(), days, if (targets.isEmpty()) false else null, expected = revision)
 
     fun stop() = boundary(run = false)
-    fun delete(id: Long, revision: Long = state.value.revision) = boundary(removeId = id, expected = revision)
+    fun delete(id: Long, revision: Long = state.value.revision) = erase(revision, id = id)
     fun deleteApp(packageName: String, revision: Long = state.value.revision) =
-        boundary(removeApp = packageName, expected = revision)
-    fun deleteAll(revision: Long = state.value.revision) = boundary(clear = true, expected = revision)
+        erase(revision, pkg = packageName)
+    fun deleteAll(revision: Long = state.value.revision) = erase(revision)
 
+    // Erasing records does not change consent. Keep the listener running and
+    // serialize against callbacks, instead of dropping events during a resnapshot.
+    private fun erase(expected: Long, id: Long? = null, pkg: String? = null) = worker.execute {
+        runTask {
+            var stale = false
+            database.runInTransaction {
+                val now = System.currentTimeMillis()
+                val snapshot = state.value
+                if (expected != snapshot.revision || snapshot.failed || !unlocked() ||
+                    changing.get() != 0L || snapshot.byApp != dao.counts(now)) {
+                    stale = true
+                    return@runInTransaction
+                }
+                session?.let { current ->
+                    // Later updates of an erased active posting cannot recreate it.
+                    // Only its removal followed by a new post releases the key.
+                    val keys = dao.activeKeys(id, pkg)
+                    current.blocked.addAll(keys)
+                    current.noText.addAll(keys)
+                }
+                when {
+                    id != null -> dao.delete(id)
+                    pkg != null -> dao.clear(pkg)
+                    else -> {
+                        dao.clear()
+                        dao.clearGaps()
+                        dao.consent()?.let { consent ->
+                            val restart = now.takeIf { consent.running }
+                            dao.save(consent.copy(startedAt = restart, sessionAt = restart, lastConfirmed = restart))
+                        }
+                    }
+                }
+            }
+            publish(stale = stale)
+        }
+    }
+
+    @Synchronized
     private fun boundary(
         selected: Map<String, Boolean>? = null,
         duration: Int? = null,
         run: Boolean? = null,
-        clear: Boolean = false,
-        removeId: Long? = null,
-        removeApp: String? = null,
         expected: Long? = null,
     ) {
         if (expected != null && expected != state.value.revision) {
@@ -289,7 +348,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
             return
         }
         val token = epoch.incrementAndGet()
-        changingTargets = selected?.keys ?: state.value.targets.keys
+        changingTargets = state.value.targets.keys + selected.orEmpty().keys
         changing.set(token)
         if (pending.get() > 0) raced.set(token)
         worker.execute {
@@ -304,7 +363,11 @@ class CaptureStore private constructor(private val app: android.app.Application)
                 val service = listener
                 val enable = (run ?: (old != null)) && token == epoch.get() &&
                     service != null && access() && targets.isNotEmpty()
-                if (run == true) check(enable)
+                if (run == true && !enable) {
+                    changing.compareAndSet(token, 0)
+                    reconcile()
+                    return@runTask
+                }
                 val active = if (enable) {
                     schedule()
                     requireNotNull(service?.activeNotifications)
@@ -312,18 +375,24 @@ class CaptureStore private constructor(private val app: android.app.Application)
                         .associateBy { fingerprint(previous.salt, it.key) }
                 } else emptyMap()
                 val now = System.currentTimeMillis()
-                val stale = expected != null && (expected != snapshot.revision ||
+                val stale = expected != null && (expected != snapshot.revision || token != epoch.get() ||
                     snapshot.byApp != dao.counts(now))
                 if (stale) {
                     // The callback barrier is already up. Keep the old consent and never
                     // apply a changed scope. Any skipped callback forces a visible gap.
-                    changing.compareAndSet(token, 0)
-                    if (token == epoch.get() && old != null && raced.get() != token && access()) {
-                        session = old.copy(generation = token)
-                        dao.consent()?.let { dao.save(it.copy(generation = token)) }
-                    } else if (old != null) {
-                        session = null
-                        database.runInTransaction { dao.consent()?.let { interrupt(it) } }
+                    val granted = access()
+                    val restored = synchronized(this) {
+                        if (old != null && token == epoch.get() && raced.get() != token && granted) {
+                            session = old.copy(generation = token)
+                        } else session = null
+                        changing.compareAndSet(token, 0)
+                        session != null
+                    }
+                    database.runInTransaction {
+                        dao.consent()?.let {
+                            if (restored) dao.save(it.copy(generation = token))
+                            else interrupt(it, if (granted) GapReason.DISCONNECTED else GapReason.ACCESS)
+                        }
                     }
                     publish(stale = true)
                     return@runTask
@@ -340,13 +409,10 @@ class CaptureStore private constructor(private val app: android.app.Application)
                         dao.addSources(targets.map { Source(it.key, it.value) })
                         dao.configure(days, now)
                     }
-                    when {
-                        clear -> {
-                            dao.clear()
-                            dao.clearGaps()
-                        }
-                        removeId != null -> dao.delete(removeId)
-                        removeApp != null -> dao.clear(removeApp)
+                    if (old != null && raced.get() == token && consent.running) {
+                        val last = consent.lastConfirmed ?: now
+                        dao.addGap(HistoryGap(fromAt = last, untilAt = now,
+                            reason = if (last > now) GapReason.CLOCK else GapReason.UNKNOWN))
                     }
                     if (enable) dao.endGap(now)
                     else if (run == false && consent.startedAt != null) {
@@ -367,22 +433,25 @@ class CaptureStore private constructor(private val app: android.app.Application)
                     }
                     dao.save(consent.copy(
                         days = days, running = enable, generation = token,
-                        startedAt = if (clear) now.takeIf { enable } else consent.startedAt ?: now.takeIf { enable },
+                        startedAt = consent.startedAt ?: now.takeIf { enable },
                         sessionAt = when {
                             !enable -> null
-                            clear || old == null -> now
+                            old == null -> now
                             else -> consent.sessionAt ?: now
                         },
                         lastConfirmed = if (enable) now else null,
                     ))
                     if (enable) check(access() && service === listener)
                 }
-                if (enable && token == epoch.get()) {
-                    session = Session(token, targets, previous.salt, now, blocked, noText)
-                }
                 fault = false
-                changing.compareAndSet(token, 0)
-                if (enable && raced.get() == token) {
+                val interrupted = synchronized(this) {
+                    val invalid = raced.get() == token || token != epoch.get()
+                    if (enable && !invalid) session = Session(token, targets, previous.salt, now, blocked, noText,
+                        active.mapValuesTo(mutableMapOf()) { it.value.postTime })
+                    changing.compareAndSet(token, 0)
+                    invalid
+                }
+                if (enable && interrupted) {
                     // A skipped removal can make an update indistinguishable from
                     // a new posting using the same key. Require a fresh snapshot.
                     session = null
@@ -401,11 +470,13 @@ class CaptureStore private constructor(private val app: android.app.Application)
 
     private fun changeRow(id: Long, expected: HistoryRow?, transform: (HistoryRow, Long) -> HistoryRow?) = worker.execute {
         runTask {
+            var changed = false
             database.runInTransaction {
                 val now = System.currentTimeMillis()
                 prune(now)
                 lookup(id)?.takeIf { expected == null || it == expected }?.let { row ->
                     val next = transform(row, now)
+                    changed = next != row
                     if (next == null) {
                         if (row.active) session?.let {
                             it.blocked.add(row.matchId)
@@ -415,10 +486,11 @@ class CaptureStore private constructor(private val app: android.app.Application)
                     } else if (next != row) dao.update(next)
                 }
             }
-            publish()
+            publish(stale = !changed && expected != null)
         }
     }
 
+    @Synchronized
     internal fun receive(
         service: CaptureService, sbn: StatusBarNotification, reason: Int?, rankings: RankingMap? = null,
     ) {
@@ -460,8 +532,30 @@ class CaptureStore private constructor(private val app: android.app.Application)
         }
         val event = try {
             val key = fingerprint(current.salt, sbn.key)
+            val previous = current.postingTimes[key]
+            if ((reason != null && previous != sbn.postTime) ||
+                (reason == null && previous != null && sbn.postTime < previous)) {
+                pending.decrementAndGet()
+                return
+            }
+            if (reason == null) {
+                if (previous == sbn.postTime) current.ambiguous.add(key) else current.ambiguous.remove(key)
+                current.postingTimes[key] = sbn.postTime
+            } else if (key in current.ambiguous) {
+                // Two callbacks in the same millisecond cannot be ordered by
+                // postTime. Never unblock an erased posting on a guess.
+                val absent = runCatching {
+                    service.getActiveNotifications(arrayOf(sbn.key))?.isEmpty() == true
+                }.getOrDefault(false)
+                if (!absent) {
+                    pending.decrementAndGet()
+                    return
+                }
+                current.ambiguous.remove(key)
+            }
             when {
                 reason != null -> {
+                    current.postingTimes.remove(key)
                     current.noText.remove(key)
                     Change(key, sbn.packageName, sbn.postTime, reason)
                 }
@@ -519,10 +613,12 @@ class CaptureStore private constructor(private val app: android.app.Application)
                                 } else dao.update(row)
                             }
                         }
-                        check(access() && current.generation == epoch.get() && session === current)
+                        if (!access()) suspendCapture(current, GapReason.ACCESS)
+                        if (current.generation != epoch.get() || session !== current) throw CallbackInvalidated()
                         dao.save(c.copy(lastConfirmed = now))
                     }
-                    publish(inserted = inserted)
+                    val mayHideSummary = !event.summary && event.group != null && state.value.counts.summaries > 0
+                    publish(inserted = inserted, groupChanged = mayHideSummary)
                 }
             } finally { pending.decrementAndGet() }
         }
@@ -537,7 +633,8 @@ class CaptureStore private constructor(private val app: android.app.Application)
 
     private fun unlocked(): Boolean {
         val keyguard = app.getSystemService(KeyguardManager::class.java) ?: return false
-        return !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
+        return !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked &&
+            app.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
     }
 
     private fun checked(row: HistoryRow, snapshot: CaptureState): HistoryRow? {
@@ -546,34 +643,69 @@ class CaptureStore private constructor(private val app: android.app.Application)
         return if (snapshot.recording) row else row.copy(canOpen = false)
     }
 
-    // Yield the writer after each bounded scan so notification callbacks never wait
-    // for a whole search. A changed publication invalidates the entire partial result.
+    // A canceled text edit must interrupt SQLite itself, even for a term with zero
+    // hits. Cancellation is not a storage error and must never interrupt recording.
+    private suspend fun <T> readPage(revision: Long, read: (CancellationSignal) -> T): T? =
+        suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation { signal.cancel() }
+            worker.execute {
+                var result: T? = null
+                if (continuation.isActive && revision == state.value.revision &&
+                    changing.get() == 0L && !state.value.failed && unlocked()) {
+                    runTask {
+                        try {
+                            result = read(signal)
+                        } catch (e: OperationCanceledException) {
+                            if (!signal.isCanceled) throw e
+                        }
+                    }
+                }
+                if (continuation.isActive) continuation.resume(result)
+            }
+        }
+
+    internal suspend fun trends(revision: Long, window: TrendWindow): List<SenderTrend>? {
+        val snapshot = state.value
+        val rows = readPage(revision) { signal ->
+            dao.trends(window, System.currentTimeMillis(), signal)
+        } ?: return null
+        return rows.filter { it.packageName in snapshot.targets }.takeIf {
+            snapshot.revision == revision && revision == state.value.revision && unlocked() && changing.get() == 0L
+        }
+    }
+
     suspend fun page(
         revision: Long, after: HistoryRow? = null, query: String = "", matches: (HistoryRow) -> Boolean,
-    ): List<HistoryRow>? {
+    ): List<HistoryRow>? = page(revision, after, query, HistoryCriteria(), matches = matches)
+
+    // Yield the writer after each bounded scan. Never read Compose state on the
+    // worker: the caller passes a frozen filter and the exact revision it observed.
+    internal suspend fun page(
+        revision: Long, after: HistoryRow? = null, query: String = "",
+        criteria: HistoryCriteria, limit: Int = 50,
+        matches: (HistoryRow) -> Boolean,
+    ): List<HistoryRow>? = withContext(Dispatchers.Default) {
         val snapshot = state.value
-        if (revision != snapshot.revision || snapshot.failed || !unlocked()) return null
-        val result = ArrayList<HistoryRow>(50)
+        if (revision != snapshot.revision || snapshot.failed || !unlocked()) return@withContext null
+        val result = ArrayList<HistoryRow>(limit)
+        val batchSize = if (query.isBlank() && limit == 50) 50 else 128
         var cursor = after
-        while (result.size < 50) {
-            val batch = withContext(serial) {
-                if (state.value.revision != revision) return@withContext null
-                var rows: List<HistoryRow>? = null
-                runTask { rows = dao.page(System.currentTimeMillis(), cursor, 128, query) }
-                rows
-            } ?: return null
-            withContext(kotlinx.coroutines.Dispatchers.Default) {
-                for (entry in batch) {
-                    val row = checked(entry, snapshot) ?: continue
-                    if (matches(row)) result.add(row)
-                    if (result.size == 50) break
-                }
+        while (result.size < limit) {
+            val batch = readPage(revision) { signal ->
+                dao.page(System.currentTimeMillis(), cursor, batchSize, query, criteria, signal)
+            } ?: return@withContext null
+            for (entry in batch) {
+                val row = checked(entry, snapshot) ?: continue
+                if (matches(row)) result.add(row)
+                if (result.size == limit) break
             }
-            if (batch.size < 128) break
+            if (batch.size < batchSize) break
             cursor = batch.last()
         }
-        return result.takeIf { revision == state.value.revision && unlocked() &&
-            result.none { it.expiresAt <= System.currentTimeMillis() } }
+        val now = System.currentTimeMillis()
+        result.takeIf { revision == state.value.revision && changing.get() == 0L && unlocked() &&
+            result.all { criteria.includes(it, now) } }
     }
 
     private fun lookup(id: Long): HistoryRow? {

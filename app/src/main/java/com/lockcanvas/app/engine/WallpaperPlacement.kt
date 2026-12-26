@@ -27,7 +27,6 @@ enum class WallpaperSurface(val top: Float, val bottom: Float) {
 // Measured on Pixel 10 Pro at 1080 × 2410. Use fractions for other display resolutions.
 internal object PixelLockLayout {
     val enabled = android.os.Build.MODEL == "Pixel 10 Pro"
-    val previewAspect = if (enabled) 1080f / 2410f else 9f / 19.5f
     const val fingerprintY = 1765f / 2410f
     const val fingerprintRadius = 98f / 1080f
     const val songY = 1974f / 2410f

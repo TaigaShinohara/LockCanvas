@@ -14,6 +14,10 @@ import android.content.IntentFilter
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.BatteryManager
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.View
+import java.util.Date
 import android.provider.AlarmClock
 import android.widget.RemoteViews
 import com.lockcanvas.app.MainActivity
@@ -42,6 +46,12 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
         scheduleRefresh(context)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle,
+    ) {
+        updateWidget(context, manager, appWidgetId)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_TOGGLE_TORCH) {
@@ -52,7 +62,7 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         context.getSystemService(JobScheduler::class.java)?.cancel(REFRESH_JOB_ID)
-        nextEvent = null
+        calendar = null
     }
 
     companion object {
@@ -60,7 +70,7 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
         private const val REFRESH_JOB_ID = 129
         private var torchEnabled = false
         private var torchCallback: CameraManager.TorchCallback? = null
-        internal var nextEvent: EnvironmentDataProvider.NextEvent? = null
+        internal var calendar: EnvironmentDataProvider.CalendarResult? = null
 
         private fun widgetIds(context: Context): IntArray =
             AppWidgetManager.getInstance(context).getAppWidgetIds(
@@ -68,7 +78,7 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             )
 
         internal fun refreshWidgets(context: Context, clearEvent: Boolean = false) {
-            if (clearEvent) nextEvent = null
+            if (clearEvent) calendar = null
             pushAllWidgets(context)
             scheduleRefresh(context)
         }
@@ -139,48 +149,88 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
             return if (level >= 0 && scale > 0) (level * 100) / scale else -1
         }
 
-        fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
-            val views = RemoteViews(context.packageName, R.layout.widget_lockcanvas)
+        internal fun content(
+            context: Context, features: Set<OptionalFeature>, width: Int, height: Int,
+            calendarAllowed: Boolean, events: EnvironmentDataProvider.CalendarResult?,
+            locationAllowed: Boolean, weather: EnvironmentDataProvider.Weather?, now: Long,
+        ): RemoteViews = RemoteViews(context.packageName, R.layout.widget_lockcanvas).apply {
             val pct = batteryPercent(context)
-            views.setTextViewText(
-                R.id.widget_battery,
-                if (pct >= 0) context.getString(R.string.widget_battery, pct)
-                else context.getString(R.string.widget_battery_unknown),
-            )
-            views.setTextViewText(
-                R.id.widget_torch_button,
-                context.getString(if (torchEnabled) R.string.widget_torch_on else R.string.widget_torch_off),
-            )
+            setTextViewText(R.id.widget_battery, if (pct >= 0) context.getString(R.string.widget_battery, pct)
+                else context.getString(R.string.widget_battery_unknown))
+            val light = context.getString(if (torchEnabled) R.string.widget_torch_on else R.string.widget_torch_off)
+            setTextViewText(R.id.widget_torch_button, light)
+            for (icon in listOf(R.id.widget_torch_icon, R.id.widget_torch_narrow)) {
+                setContentDescription(icon, light)
+                setImageViewResource(icon, if (torchEnabled) R.drawable.ic_widget_lit else R.drawable.ic_tile_torch)
+            }
+
+            val showCalendar = OptionalFeature.WIDGET_CALENDAR in features
+            val showWeather = OptionalFeature.WIDGET_WEATHER in features
+            val count = listOf(showCalendar, showWeather).count { it }
+            val font = context.resources.configuration.fontScale
+            val compact = height < 252 + count * 24 || width < 256 || font > 1.3f
+            val narrow = width < 204
+            val padding = ((if (narrow) 2 else 6) * context.resources.displayMetrics.density).toInt()
+            setViewPadding(R.id.widget_root, padding, padding, padding, padding)
+            val tight = compact && (height < 220 || font > 1.3f || narrow)
+            fun show(id: Int, visible: Boolean) = setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
+            show(R.id.widget_compact, compact && !narrow)
+            show(R.id.widget_narrow_top, narrow)
+            show(R.id.widget_narrow_bottom, narrow)
+            show(R.id.widget_top, !compact)
+            show(R.id.widget_bottom, !compact)
+            show(R.id.widget_date, !tight || (count == 0 && !narrow))
+            show(R.id.widget_battery, !tight || (count < 2 && !narrow))
+            setTextViewTextSize(R.id.widget_time, TypedValue.COMPLEX_UNIT_DIP,
+                (if (narrow) 30f else if (tight) 38f else 48f) - 5 * count)
+            fun line(id: Int, text: String?) {
+                // Hosts reapply RemoteViews. Clear the old value even for a GONE view.
+                setTextViewText(id, text.orEmpty())
+                show(id, text != null)
+                setTextViewTextSize(id, if (tight) TypedValue.COMPLEX_UNIT_DIP else TypedValue.COMPLEX_UNIT_SP,
+                    if (tight && !narrow) 14f else 13f)
+            }
+            val event = events?.event
+            line(R.id.widget_event, when {
+                !showCalendar -> null
+                !calendarAllowed -> context.getString(R.string.widget_calendar_permission)
+                events == null || events.failed -> context.getString(R.string.widget_event_failed)
+                event == null || event.startsAt <= now -> context.getString(R.string.event_none)
+                else -> event.describe(OptionalFeature.CALENDAR_TITLES in features)
+            })
+            line(R.id.widget_weather, when {
+                !showWeather -> null
+                !locationAllowed -> context.getString(R.string.widget_location_permission)
+                weather == null || !weather.valid(now) -> context.getString(R.string.weather_unavailable)
+                else -> {
+                    val label = when (weather.kind) {
+                        DynamicDataSnapshot.WEATHER_CLEAR -> R.string.weather_clear
+                        DynamicDataSnapshot.WEATHER_CLOUDY -> R.string.weather_cloudy
+                        DynamicDataSnapshot.WEATHER_RAIN -> R.string.weather_rain
+                        DynamicDataSnapshot.WEATHER_SNOW -> R.string.weather_snow
+                        else -> R.string.weather_unavailable
+                    }
+                    val stamp = if (weather.showTime(now)) {
+                        val time = android.text.format.DateFormat.getTimeFormat(context).format(Date(weather.fetchedAt))
+                        " · " + context.getString(R.string.widget_updated, time)
+                    } else ""
+                    context.getString(label) + " " + weather.tempText + stamp
+                }
+            })
+        }
+
+        fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
+            val options = manager.getAppWidgetOptions(widgetId)
             val features = FeatureSettings.getInstance(context).enabled.value
-            val event = nextEvent?.takeIf {
-                it.startsAt > System.currentTimeMillis() &&
-                    OptionalFeature.WIDGET_CALENDAR in features &&
-                    EnvironmentDataProvider.hasCalendarPermission(context)
-            }
-            val weather = if (OptionalFeature.WIDGET_WEATHER in features) {
-                EnvironmentDataProvider.readCachedWeather(context)
-            } else null
-            views.setTextViewText(
-                R.id.widget_event,
-                event?.describe(OptionalFeature.CALENDAR_TITLES in features)
-                    ?: context.getString(
-                        if (OptionalFeature.WIDGET_CALENDAR in features) R.string.event_none
-                        else R.string.event_disabled,
-                    ),
-            )
-            val weatherLabel = when (weather?.kind) {
-                DynamicDataSnapshot.WEATHER_CLEAR -> R.string.weather_clear
-                DynamicDataSnapshot.WEATHER_CLOUDY -> R.string.weather_cloudy
-                DynamicDataSnapshot.WEATHER_RAIN -> R.string.weather_rain
-                DynamicDataSnapshot.WEATHER_SNOW -> R.string.weather_snow
-                else -> R.string.weather_unavailable
-            }
-            views.setTextViewText(
-                R.id.widget_weather,
-                if (weather == null) context.getString(
-                    if (OptionalFeature.WIDGET_WEATHER in features) R.string.weather_unavailable
-                    else R.string.weather_disabled,
-                ) else "${context.getString(weatherLabel)} ${weather.tempText}",
+            val hasCalendar = EnvironmentDataProvider.hasCalendarPermission(context)
+            if (!hasCalendar || OptionalFeature.WIDGET_CALENDAR !in features) calendar = null
+            val views = content(
+                context, features,
+                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 208),
+                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180),
+                hasCalendar, calendar, EnvironmentDataProvider.hasLocationPermission(context),
+                if (OptionalFeature.WIDGET_WEATHER in features) EnvironmentDataProvider.readCachedWeather(context) else null,
+                System.currentTimeMillis(),
             )
             val torchIntent = Intent(context, LockCanvasWidgetProvider::class.java).apply {
                 action = ACTION_TOGGLE_TORCH
@@ -192,6 +242,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_torch_button, torchPending)
+            views.setOnClickPendingIntent(R.id.widget_torch_icon, torchPending)
+            views.setOnClickPendingIntent(R.id.widget_torch_narrow, torchPending)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -203,6 +255,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_open_button, openPending)
+            views.setOnClickPendingIntent(R.id.widget_open_icon, openPending)
+            views.setOnClickPendingIntent(R.id.widget_open_narrow, openPending)
 
             val cameraPending = PendingIntent.getActivity(
                 context,
@@ -212,6 +266,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_camera_button, cameraPending)
+            views.setOnClickPendingIntent(R.id.widget_camera_icon, cameraPending)
+            views.setOnClickPendingIntent(R.id.widget_camera_narrow, cameraPending)
 
             val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                 putExtra(AlarmClock.EXTRA_LENGTH, 300)
@@ -225,6 +281,8 @@ class LockCanvasWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_timer_button, timerPending)
+            views.setOnClickPendingIntent(R.id.widget_timer_icon, timerPending)
+            views.setOnClickPendingIntent(R.id.widget_timer_narrow, timerPending)
 
             manager.updateAppWidget(widgetId, views)
         }
@@ -240,11 +298,11 @@ class WidgetRefreshService : JobService() {
         val settings = FeatureSettings.getInstance(context)
         refresh = CoroutineScope(Dispatchers.Main).launch {
             val features = settings.enabled.value
-            val event = if (OptionalFeature.WIDGET_CALENDAR in features) {
-                EnvironmentDataProvider.nextEvent(context, OptionalFeature.CALENDAR_TITLES in features)
+            val result = if (OptionalFeature.WIDGET_CALENDAR in features) {
+                EnvironmentDataProvider.calendar(context, OptionalFeature.CALENDAR_TITLES in features)
             } else null
             val current = settings.enabled.value
-            LockCanvasWidgetProvider.nextEvent = event.takeIf {
+            LockCanvasWidgetProvider.calendar = result.takeIf {
                 OptionalFeature.WIDGET_CALENDAR in current &&
                     (OptionalFeature.CALENDAR_TITLES in features) == (OptionalFeature.CALENDAR_TITLES in current)
             }
@@ -255,7 +313,7 @@ class WidgetRefreshService : JobService() {
             }
             jobFinished(params, false)
             val now = System.currentTimeMillis()
-            val nextUpdate = event?.let { (it.startsAt - now).coerceIn(1_000L, 30L * 60_000) }
+            val nextUpdate = result?.event?.let { (it.startsAt - now).coerceIn(1_000L, 30L * 60_000) }
                 ?: 30L * 60_000
             LockCanvasWidgetProvider.scheduleRefresh(context, nextUpdate)
         }

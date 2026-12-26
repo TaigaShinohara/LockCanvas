@@ -12,25 +12,38 @@ internal data class HistoryFilter(
     val app: String? = null,
     val day: LocalDate? = null,
     val removed: Boolean = false,
-    val all: Boolean = later,
     val uncertain: Boolean = false,
+    val trend: TrendSelection? = null,
 ) {
-    val conditions get() = listOf(query.isNotBlank(), app != null, day != null).count { it }
+    val conditions get() = listOf(query.isNotBlank(), app != null, day != null, trend != null).count { it }
 
-    fun scope(rows: List<HistoryRow>, now: Long, days: Int) = rows.filter { includes(it, now, days) }
+    fun switchLater() = copy(later = !later, removed = false, uncertain = false, trend = null)
 
-    fun includes(row: HistoryRow, now: Long, days: Int) =
-        row.expiresAt > now && (!later || row.held) && (app == null || row.packageName == app) &&
-            (!removed || if (uncertain) row.absent || row.unknown else row.reason != null) &&
-            (if (day != null) row.updatedAt.date() == day else later || all || row.updatedAt >= now - days * DAY)
+    fun criteria(now: Long, days: Int): HistoryCriteria {
+        val updated = when {
+            day != null -> {
+                val zone = ZoneId.systemDefault()
+                TimeSpan(day.atStartOfDay(zone).toInstant().toEpochMilli(),
+                    day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+            }
+            later || trend != null -> null
+            else -> TimeSpan(now - days * DAY, Long.MAX_VALUE)
+        }
+        return HistoryCriteria(app, later, removed, uncertain, updated, trend)
+    }
+
+    fun scope(rows: List<HistoryRow>, now: Long, days: Int): List<HistoryRow> {
+        val scope = criteria(now, days)
+        return rows.filter { scope.includes(it, now) }
+    }
+
+    fun includes(row: HistoryRow, now: Long, days: Int) = criteria(now, days).includes(row, now)
 
     fun intersects(gap: HistoryGap, now: Long, days: Int): Boolean {
         if (gap.reason == GapReason.CLOCK) return true
-        val zone = ZoneId.systemDefault()
-        val from = day?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
-            ?: now - (if (later || all) 30 else days) * DAY
-        val end = day?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
-        return (gap.untilAt ?: Long.MAX_VALUE) > from && (end == null || gap.fromAt < end)
+        if (trend != null) return trend.spans.any { it.intersects(gap) }
+        val range = criteria(now, days).updated ?: TimeSpan(now - 30 * DAY, Long.MAX_VALUE)
+        return range.intersects(gap)
     }
 
     fun matches(row: HistoryRow) = query.isBlank() || row.matchSource(query) != null
@@ -64,6 +77,7 @@ internal class HistoryPages {
     var rows by mutableStateOf(emptyList<HistoryRow>())
     var arrivals by mutableStateOf<Long?>(null)
     var loading by mutableStateOf(true)
+    var cancelled by mutableStateOf(false)
     var more by mutableStateOf(true)
     var hiddenHeld by mutableStateOf(false)
 }
@@ -96,9 +110,12 @@ internal fun rememberPages(
         val restore = initial && (anchor.index > 0 || anchor.offset > 0)
         val loaded = pages.rows.toMutableList()
         do {
-            val batch = store.page(state.revision, loaded.lastOrNull(), filter.query) {
-                filter.includes(it, now, state.days) && filter.matches(it)
-            } ?: return@LaunchedEffect
+            val batch = store.page(state.revision, loaded.lastOrNull(), filter.query,
+                criteria = filter.criteria(now, state.days), matches = filter::matches)
+            if (batch == null || !pages.loading) {
+                if (state.revision == store.state.value.revision) pages.loading = false
+                return@LaunchedEffect
+            }
             loaded.addAll(batch)
             pages.more = batch.size == 50
             // Load only enough to cover the former viewport after an invalidation.
@@ -112,10 +129,16 @@ internal fun rememberPages(
         }
         pages.loading = false
     }
-    LaunchedEffect(pages, state.revision) {
-        if (filter.later && (filter.conditions > 0 || filter.removed) && state.counts.held > 0) {
-            pages.hiddenHeld = store.page(state.revision) {
-                it.held && (!filter.includes(it, now, state.days) || !filter.matches(it))
+    LaunchedEffect(pages, pages.loading, state.revision) {
+        if (!pages.loading && !pages.cancelled && filter.later &&
+            (filter.conditions > 0 || filter.removed) && state.counts.held > 0) {
+            // A completed page already tells us whether any held records were hidden.
+            // For long result sets stop at the first excluded hold.
+            val scope = filter.criteria(now, state.days)
+            pages.hiddenHeld = if (!pages.more && pages.arrivals == state.arrivals) {
+                pages.rows.size < state.counts.held
+            } else store.page(state.revision, criteria = HistoryCriteria(held = true), limit = 1) {
+                !scope.includes(it, now) || !filter.matches(it)
             }?.isNotEmpty() == true
         }
     }
