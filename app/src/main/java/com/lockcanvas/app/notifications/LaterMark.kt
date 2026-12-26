@@ -29,7 +29,7 @@ internal object LaterMark {
     }
 
     internal fun deadline(state: CaptureState) = if (state.failed || !state.access) 0L
-        else state.rows.filter { it.held }.maxOfOrNull { it.expiresAt } ?: 0L
+        else state.counts.heldUntil ?: state.rows.filter { it.held }.maxOfOrNull { it.expiresAt } ?: 0L
 
     fun visible(flags: Int, locked: Boolean, preview: Boolean, deadline: Long, now: Long) =
         flags == WallpaperManager.FLAG_LOCK && locked && !preview && deadline > now

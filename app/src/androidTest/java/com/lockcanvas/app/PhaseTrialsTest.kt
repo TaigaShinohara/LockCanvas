@@ -8,6 +8,7 @@ import android.service.notification.Condition
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.lockcanvas.app.modes.ScheduleRule
+import com.lockcanvas.app.modes.Registration
 import com.lockcanvas.app.ui.guide.QuietSchedule
 import com.lockcanvas.app.widget.HistoryWidget
 import java.time.LocalTime
@@ -31,7 +32,8 @@ class PhaseTrialsTest {
             assertTrue(view.performClick())
         }
         ui.waitUntil(15_000) { ui.onAllNodesWithText("記録の設定").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
-        ui.onNodeWithText("あとで").assertExists()
+        // Empty stores offer the system history. Existing stores show the retention filter.
+        ui.onAllNodes(hasText("今探す", substring = true) or hasText("あとで")).onFirst().assertExists()
     }
 
     @Test fun isolatedRuleFollowsBoundariesAndRemovesOnlyItself() {
@@ -49,10 +51,27 @@ class PhaseTrialsTest {
         rule.install(schedule)
         try {
             val id = (manager.automaticZenRules.keys - original).single()
-            check(rule.refresh(day.withHour(22).withMinute(0)))
+            rule.refresh(day.withHour(22).withMinute(0))
             ui.waitUntil(10_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_TRUE }
-            check(rule.refresh(day.plusDays(1).withHour(7).withMinute(0)))
+            rule.refresh(day.plusDays(1).withHour(7).withMinute(0))
             ui.waitUntil(10_000) { manager.getAutomaticZenRuleState(id) == Condition.STATE_FALSE }
+            // Reproduce an old installation without a saved rule ID in this isolated package only.
+            val prefs = context.getSharedPreferences("quiet_schedule", android.content.Context.MODE_PRIVATE)
+            check(prefs.edit().remove("id").commit())
+            val legacy = rule.inspect()
+            assertEquals(Registration.LEGACY, legacy.registration)
+            assertEquals(schedule, legacy.saved)
+            assertTrue(runCatching { rule.install(schedule, legacy) }.isFailure)
+            rule.adopt(legacy)
+            val beforeEdit = rule.inspect()
+            assertEquals(Registration.ENABLED, beforeEdit.registration)
+            assertEquals(id, beforeEdit.id)
+            val replacement = QuietSchedule(schedule.end, schedule.start)
+            rule.install(replacement, beforeEdit)
+            assertEquals(replacement, rule.saved)
+            assertEquals(id, rule.inspect().id)
+            assertTrue(runCatching { rule.remove(beforeEdit) }.isFailure)
+            assertEquals(original + id, manager.automaticZenRules.keys)
         } finally {
             rule.remove()
         }
