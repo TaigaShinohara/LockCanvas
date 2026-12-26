@@ -19,6 +19,13 @@ class QuietPhasesTest {
         assertFalse(night.includes(LocalTime.NOON))
     }
 
+    @Test fun previewDistinguishesNextStartFromCurrentWindow() {
+        assertTrue(night.preview(night.start).startsWith("この設定なら、今"))
+        assertTrue(night.preview(night.end).contains("今日22:00"))
+        assertTrue(QuietSchedule(night.end, night.start).preview(night.start).contains("明日07:00"))
+        assertTrue(QuietSchedule(night.end, night.end).preview(LocalTime.NOON).contains("異なる時刻"))
+    }
+
     @Test fun daytimeAndInvalid() {
         val day = QuietSchedule(night.end, night.start)
         assertTrue(day.includes(LocalTime.NOON))

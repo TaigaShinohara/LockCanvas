@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lockcanvas.app.R
@@ -15,7 +16,7 @@ import com.lockcanvas.app.quick.tiles.HistoryTileService
 import com.lockcanvas.app.widget.HistoryWidget
 
 @Composable
-internal fun SearchEntries() {
+internal fun SearchEntries(directions: String) {
     val activity = LocalActivity.current ?: return
     val widgets = remember(activity) { AppWidgetManager.getInstance(activity) }
     val provider = remember(activity) { ComponentName(activity, HistoryWidget::class.java) }
@@ -24,7 +25,7 @@ internal fun SearchEntries() {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         placed = runCatching { widgets.getAppWidgetIds(provider).isNotEmpty() }.getOrDefault(false)
     }
-    Text("通知の中身や件数は表示しません。ロック中は解除してから履歴を開きます。")
+    Text("通知の中身や件数は表示しません。履歴を開くにはロック解除が必要です。")
     if (Build.VERSION.SDK_INT >= 33) {
         OutlinedButton(onClick = {
             runCatching {
@@ -41,7 +42,6 @@ internal fun SearchEntries() {
             }.onFailure { message = "クイック設定の編集から追加してください。" }
         }) { Text("タイルを追加") }
     }
-    Text("ホームからならウィジェットを1回タップ。ロック画面への配置は端末のウィジェット一覧に候補がある場合だけ利用できます。")
     if (placed) Text("ウィジェットは配置済みです。不要なら長押しで削除できます。")
     else if (widgets.isRequestPinAppWidgetSupported) {
         OutlinedButton(onClick = {
@@ -51,4 +51,12 @@ internal fun SearchEntries() {
         }) { Text("ホームにウィジェットを追加") }
     } else Text("ホームを長押しし、ウィジェット一覧で「通知を探す」を選びます。")
     if (message.isNotEmpty()) Text(message)
+    var details by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { details = !details }) {
+        Text(if (details) "手順を閉じる" else "追加・取り外しの手順")
+    }
+    if (details) {
+        Text(directions)
+        Text("ホームを長押しし、ウィジェット一覧で「通知を探す」を選びます。外すときはウィジェットを長押しします。ロック画面への配置は端末の一覧に候補がある場合だけ利用できます。")
+    }
 }

@@ -171,7 +171,7 @@ private fun ColumnScope.Instructions(
     val directions = when (page) {
         Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。音を戻すには同じ場所で「デフォルト」を選びます。"
         Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。戻すときはオフにします。"
-        Guide.Modes -> "設定で「モード」または「サイレント モード」を開き、曜日と時間帯、着信やアラームの例外を選びます。解除するには、そのスケジュールをオフにします。"
+        Guide.Modes -> "端末の標準モードなら、曜日・時刻と着信やアラームの例外を設定できます。解除は端末のモードから。"
         Guide.Display -> "Pixel ではホームの空白を長押しし「壁紙とスタイル」→「ロック画面」から時計を小さくしたり、通知をコンパクトにできます。戻すときも同じ場所を使います。"
         Guide.Past -> "端末の設定で「通知履歴」を探してください。Pixel では、あらかじめ有効にした後の直近24時間の消去通知を確認できます。"
         Guide.Camera, Guide.Light, Guide.Pay -> "Pixel では「壁紙とスタイル」→「ロック画面」→「ショートカット」で左右のボタンを選べます。戻すには同じ場所で以前の機能を選びます。"
@@ -180,12 +180,19 @@ private fun ColumnScope.Instructions(
             "」を追加します。外す場合も同じ編集画面を使います。ロック中は解除が必要です。"
         else -> return
     }
+    if (page == Guide.Search) {
+        Button(onClick = history, modifier = Modifier.fillMaxWidth()) { Text("通知を開く") }
+        Text("消した通知を探すには、事前に記録が必要です。", style = MaterialTheme.typography.bodyMedium)
+        HorizontalDivider()
+        Text("次からすぐに開く", style = MaterialTheme.typography.titleMedium)
+        SearchEntries(directions)
+        return
+    }
     Text(directions, style = MaterialTheme.typography.bodyLarge)
     val effect = when (page) {
         Guide.First -> "同じ種類すべてに影響します。広告と配達が同じ種類なら配信元の設定も確認してください。通知自体をオフにすると、履歴にも残らない場合があります。"
         Guide.Display -> "コンパクト表示では詳細を見る操作が増えます。サイレント通知を隠すと、静かに残したい通知も見えなくなります。"
         Guide.Pay -> "標準の候補は端末によって異なります。別の決済アプリを使う場合は、クイック操作の設定から選べます。"
-        Guide.Search -> "消した通知を探すには、事前に記録を始める必要があります。"
         else -> null
     }
     if (effect != null) Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -196,16 +203,12 @@ private fun ColumnScope.Instructions(
         Button(onClick = {
             start()
             fallback = !openSettings(context, page)
-        }) { Text("端末の設定を開く") }
+        }) { Text(if (page == Guide.Modes) "端末の標準モードを開く" else "端末の設定を開く") }
         if (fallback) Text("該当画面を直接開けません。端末の設定で上の項目を探してください。")
     }
     when (page) {
         Guide.Display -> OutlinedButton(gallery) { Text("壁紙で重なりを確認する") }
         Guide.First -> if (historyEnabled) OutlinedButton(history) { Text("記録した通知から設定する") }
-        Guide.Search -> {
-            SearchEntries()
-            OutlinedButton(history) { Text("通知を開く") }
-        }
         Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> OutlinedButton(settings) { Text("クイック操作を設定する") }
         else -> Unit
     }
