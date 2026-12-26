@@ -18,13 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
@@ -44,17 +44,31 @@ internal fun ComparisonDialog(
     onConfirm: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.safeDrawingPadding().padding(bottom = 24.dp).widthIn(max = 520.dp).fillMaxWidth()) {
+    WallpaperDialog(onDismissRequest, fullScreen = false) {
+        Surface(Modifier.wrapContentWidth().safeDrawingPadding().padding(bottom = 24.dp).widthIn(max = 520.dp).fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Box(Modifier.weight(1f, fill = false).padding(vertical = 4.dp)) { content() }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 350
+                val cancel: @Composable () -> Unit = {
                     TextButton(onClick = onDismissRequest) { Text("キャンセル") }
+                }
+                val confirm: @Composable () -> Unit = {
                     androidx.compose.material3.Button(
                         onClick = onConfirm, enabled = enabled,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) { Text(confirmLabel) }
+                }
+                if (narrow) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        confirm()
+                        cancel()
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        cancel()
+                        confirm()
+                    }
                 }
             }
         }

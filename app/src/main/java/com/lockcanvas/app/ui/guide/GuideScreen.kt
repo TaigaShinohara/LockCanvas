@@ -1,10 +1,16 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.lockcanvas.app.ui.guide
 
 import android.content.Context
 import android.content.Intent
-import android.provider.Settings
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.lockcanvas.app.HistoryActivity
+import com.lockcanvas.app.quick.QuickNotifications
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,34 +45,41 @@ private enum class Guide(val title: String, val icon: ImageVector) {
     Modes("時間帯で切り替える", Icons.Outlined.Bedtime),
     Display("時計や通知を見やすくする", Icons.Outlined.LockClock),
     Shortcuts("よく使う操作を置く", Icons.Outlined.Bolt),
-    Light("ライト", Icons.Outlined.FlashlightOn),
+    Light("ロック中にライト", Icons.Outlined.FlashlightOn),
     Camera("カメラ", Icons.Outlined.PhotoCamera),
     Pay("支払い", Icons.Outlined.Wallet),
-    Write("ToDoを追加", Icons.Outlined.Edit),
+    Clear("通知欄を空けたい", Icons.Outlined.NotificationsOff),
+    Write("すぐメモ", Icons.Outlined.Edit),
     Search("通知を探す", Icons.Outlined.Search),
     Past("消した通知を探す", Icons.Outlined.History);
 
     val parent get() = when (this) {
         First, Burst, Modes -> Sound
-        Light, Camera, Pay, Write, Search -> Shortcuts
+        Light, Camera, Pay, Write, Search, Clear -> Shortcuts
         else -> null
     }
 }
 
 @Composable
-private fun Choice(title: String, icon: ImageVector, click: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(title) },
-        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
-        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) },
-        modifier = Modifier.clickable(role = Role.Button, onClick = click).heightIn(min = 56.dp),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    )
+private fun Choice(title: String, icon: ImageVector, modifier: Modifier = Modifier, click: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(role = Role.Button, onClick = click)
+            .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GuideScreen(
+    wallpaperPending: Boolean, lockActive: Boolean, homeActive: Boolean,
     snapshot: DynamicDataSnapshot,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
@@ -75,21 +88,47 @@ internal fun GuideScreen(
     onPreview: (CanvasDesign) -> Unit,
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("navigation", Context.MODE_PRIVATE) }
-    var pending by remember { mutableStateOf(Guide.entries.find { it.name == prefs.getString("pending", null) }) }
+    var purpose by remember { mutableStateOf(context.pendingGuide()) }
+    val pending = Guide.entries.find { it.name == purpose }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("navigation", Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "pending") purpose = context.pendingGuide()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var page by rememberSaveable { mutableStateOf<Guide?>(null) }
     val current = page
-    fun close() { page = page?.parent }
-    fun track(value: Guide?) {
-        pending = value
-        prefs.edit().putString("pending", value?.name).apply()
+    var returnTo by remember { mutableStateOf<Guide?>(null) }
+    fun close() { returnTo = page; page = page?.parent }
+    @Composable
+    fun entry(item: Guide) {
+        val focus = remember(item) { FocusRequester() }
+        Choice(item.title, item.icon, Modifier.focusRequester(focus)) {
+            if (item == Guide.Past && historyEnabled) onHistory() else page = item
+        }
+        if (returnTo == item) LaunchedEffect(item) {
+            withFrameNanos { }
+            focus.requestFocus()
+            returnTo = null
+        }
     }
+    fun track(value: Guide?) {
+        purpose = value?.name
+        context.trackGuide(purpose)
+    }
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
     BackHandler(current != null) { close() }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text(current?.title ?: "整える", style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    if (current == null || !large) Text(
+                        current?.title ?: "整える", style = MaterialTheme.typography.titleMedium,
+                    )
+                },
                 navigationIcon = {
                     if (current != null) IconButton(onClick = { close() }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "戻る")
@@ -109,42 +148,53 @@ internal fun GuideScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (current != null && large) {
+                    Text(current.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                }
                 if (current == null) {
-                    pending?.let {
+                    GuideStatus(lockActive, homeActive, wallpaperPending, { page = Guide.Modes }, onGallery,
+                        pending != null || (historyEnabled && purpose == HISTORY_SOUND)) {
                         Text("設定の続き", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton({ page = it }, Modifier.weight(1f)) { Text(it.title) }
-                            TextButton({ track(null) }) { Text("取り消す") }
-                        }
-                    }
-                    Column(Modifier.clip(MaterialTheme.shapes.large)) {
-                        listOf(Guide.Sound, Guide.Past, Guide.Display, Guide.Shortcuts).forEach { entry ->
-                            Choice(entry.title, entry.icon) {
-                                if (entry == Guide.Past && historyEnabled) onHistory() else page = entry
+                        if (purpose == HISTORY_SOUND) {
+                            Text("音と振動の確認を続ける")
+                            TextButton(onHistory) { Text("通知を選び直す") }
+                            SoundCheck { track(null) }
+                        } else if (pending != null) {
+                            FlowRow {
+                                TextButton({ page = pending }) { Text(pending.title) }
+                                TextButton({ track(null) }) { Text("取り消す") }
                             }
                         }
-                        Choice("ToDo", Icons.Outlined.CheckCircleOutline, onTodo)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("壁紙を選ぶ", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = onGallery) { Text("すべて見る") }
+                    Column(Modifier.clip(MaterialTheme.shapes.large)) {
+                        listOf(Guide.Sound, Guide.Past, Guide.Display, Guide.Shortcuts).forEach { entry(it) }
+                        Choice("写真を飾る", Icons.Outlined.Photo, click = onGallery)
                     }
-                    Templates(snapshot, onPreview)
+                    FlowRow {
+                        TextButton(onClick = onTodo) { Text("ToDo") }
+                        var show by rememberSaveable { mutableStateOf(false) }
+                        TextButton(onClick = { show = !show }) { Text(if (show) "見本を閉じる" else "壁紙の見本を見る") }
+                        if (show) Templates(snapshot, onPreview)
+                    }
                 } else if (current == Guide.Sound || current == Guide.Shortcuts) {
                     Column(Modifier.clip(MaterialTheme.shapes.large)) {
-                        Guide.entries.filter { it.parent == current && (historyEnabled || it != Guide.Search) }.forEach { entry ->
-                            Choice(entry.title, entry.icon) { page = entry }
+                        Guide.entries.filter { it.parent == current && (historyEnabled || it != Guide.Search) }.forEach { item ->
+                            entry(item)
                         }
                     }
                     if (current == Guide.Sound) {
                         var failed by remember { mutableStateOf(false) }
-                        Text("音が気になるアプリが分かるなら、通知の種類を選んで「サイレント」に。配達も同じ種類なら一緒に静かになります。戻すには「デフォルト」を選びます。",
+                        Text("音が気になるアプリが分かるなら、通知の種類を選んで「サイレント」に。配達も同じ種類なら一緒に静かになります。戻すときのために今の設定を確認してください。",
                             style = MaterialTheme.typography.bodyMedium)
                         Button(onClick = {
-                            track(Guide.First)
                             failed = !openSettings(context, Guide.First)
+                            if (!failed) track(Guide.First)
                         }) { Text("アプリ別の通知設定を開く") }
                         if (failed) Text("端末の設定で「アプリの通知」を検索してください。")
+                        if (historyEnabled) OutlinedButton(onClick = {
+                            context.startActivity(Intent(context, HistoryActivity::class.java).putExtra("trends", true))
+                        }) { Text("記録の傾向から見直す") }
+                        if (pending == Guide.First) SoundCheck { track(null) }
                     }
                     if (current == Guide.Shortcuts) {
                         Text("同じ操作をいくつも置くと通知欄が狭くなります。まずは今あるボタンを確認しましょう。")
@@ -168,9 +218,16 @@ private fun ColumnScope.Instructions(
 ) {
     val context = LocalContext.current
     var fallback by rememberSaveable { mutableStateOf(false) }
+    if (page == Guide.Clear) {
+        if (QuickNotifications.isEnabled(context)) {
+            Text("設定で「クイック操作の通知を表示」をオフにします。カメラ・支払いの選択は残ります。")
+            OutlinedButton(settings) { Text("クイック操作を設定する") }
+        } else Text("クイック操作の通知はすでにオフです。ライトやメモはクイック設定のタイルから使えます。")
+        return
+    }
     val directions = when (page) {
-        Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。音を戻すには同じ場所で「デフォルト」を選びます。"
-        Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。戻すときはオフにします。"
+        Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。戻すときは同じ場所で元の設定を選びます。"
+        Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。"
         Guide.Modes -> "端末の標準モードなら、曜日・時刻と着信やアラームの例外を設定できます。解除は端末のモードから。"
         Guide.Display -> "Pixel ではホームの空白を長押しし「壁紙とスタイル」→「ロック画面」から時計を小さくしたり、通知をコンパクトにできます。戻すときも同じ場所を使います。"
         Guide.Past -> "端末の設定で「通知履歴」を探してください。Pixel では、あらかじめ有効にした後の直近24時間の消去通知を確認できます。"
@@ -198,21 +255,30 @@ private fun ColumnScope.Instructions(
     if (effect != null) Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(effect, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
     }
+    val sound = page.parent == Guide.Sound
+    if (sound) Text("戻すときのために今の設定を確認してください。")
     if (page == Guide.Modes) SchedulePreview()
     if (page !in listOf(Guide.Write, Guide.Search)) {
         Button(onClick = {
-            start()
             fallback = !openSettings(context, page)
+            if (!fallback) start()
         }) { Text(if (page == Guide.Modes) "端末の標準モードを開く" else "端末の設定を開く") }
         if (fallback) Text("該当画面を直接開けません。端末の設定で上の項目を探してください。")
     }
     when (page) {
         Guide.Display -> OutlinedButton(gallery) { Text("壁紙で重なりを確認する") }
         Guide.First -> if (historyEnabled) OutlinedButton(history) { Text("記録した通知から設定する") }
-        Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> OutlinedButton(settings) { Text("クイック操作を設定する") }
+        Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> {
+            var more by rememberSaveable { mutableStateOf(false) }
+            TextButton({ more = !more }) { Text(if (more) "閉じる" else "ほかの方法") }
+            if (more) {
+                Text("クイック操作の通知を使うと通知欄にボタンが残ります。")
+                OutlinedButton(settings) { Text("クイック操作を設定する") }
+            }
+        }
         else -> Unit
     }
-    if (pending) {
+    if (pending && sound) SoundCheck(finish) else if (pending) {
         Text("変更が反映されたか端末で確認してください。")
         TextButton(finish) { Text("確認を終える") }
     }

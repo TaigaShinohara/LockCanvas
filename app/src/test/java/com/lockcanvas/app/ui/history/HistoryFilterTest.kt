@@ -1,6 +1,9 @@
 package com.lockcanvas.app.ui.history
 
 import com.lockcanvas.app.notifications.DAY
+import com.lockcanvas.app.notifications.HistoryCounts
+import com.lockcanvas.app.notifications.HistoryGap
+import com.lockcanvas.app.notifications.GapReason
 import com.lockcanvas.app.notifications.HistoryRow
 import java.time.LocalDate
 import java.time.ZoneId
@@ -47,11 +50,43 @@ class HistoryFilterTest {
     }
 
     @Test fun shorterRetentionAndTextRevocationHaveSeparateCounts() {
-        val old = row.copy(createdAt = now - DAY * 2, textAllowed = true)
-        val held = old.copy(id = 2, heldAt = now)
-        val warning = changes(listOf(old, held), mapOf("sample" to false), 1, now)
-        assertTrue(warning.contains("記録1件（うち「あとで」0件）"))
-        assertTrue(warning.contains("1件（うち「あとで」1件）のタイトルと本文"))
-        assertEquals("", changes(listOf(old, held), mapOf("sample" to true), 7, now))
+        val counts = mapOf(
+            "sample" to HistoryCounts(total = 2, held = 1, text = 2, shortens = 1, shortensText = 1, heldText = 1),
+            "other" to HistoryCounts(total = 32, summaries = 3, held = 2),
+        )
+        val warning = changes(counts, mapOf("sample" to false), 1)
+        assertTrue(warning.contains("対象解除で全32件（個別29、まとめ3。うち保留2）"))
+        assertTrue(warning.contains("期間短縮で全1件（個別1、まとめ0。うち保留0）"))
+        assertTrue(warning.contains("残る1件（うち保留1）のタイトルと本文"))
+        assertEquals("", changes(counts, mapOf("sample" to true, "other" to true), 7))
+    }
+
+    @Test fun oldWordsOnlyAppearWhileHeldWithPermission() {
+        val edited = row.copy(textAllowed = true, body = "完了", heldAt = now, heldTitle = "配達予定 A+b")
+        assertEquals("保留時の本文に一致", edited.matchSource("a+B"))
+        assertEquals("配達予定 A+b", edited.excerpt("予定"))
+        assertNull(edited.copy(heldAt = null).matchSource("予定"))
+        assertNull(edited.copy(textAllowed = false).matchSource("予定"))
+        assertFalse(edited.copy(textAllowed = false).excerpt("予定").contains("予定"))
+    }
+
+    @Test fun separateUncertainAndSenderRemovalAndAllowIndependentHeldFilter() {
+        val sender = row.copy(id = 2, active = false, reason = 8, heldAt = now)
+        val absent = row.copy(id = 3, active = false)
+        val unknown = row.copy(id = 4, unknown = true)
+        val rows = listOf(row, sender, absent, unknown)
+        val removed = HistoryFilter(removed = true)
+        assertEquals(listOf(sender), removed.copy(later = true).scope(rows, now, 1))
+        assertEquals(listOf(absent, unknown), removed.copy(uncertain = true).scope(rows, now, 1))
+    }
+
+    @Test fun gapBoundariesUseLocalDatesAndDoNotInferClockDiscontinuities() {
+        val stopped = HistoryGap(fromAt = midnight - 1, untilAt = midnight, reason = GapReason.MANUAL)
+        val today = HistoryFilter(day = date)
+        assertFalse(today.intersects(stopped, now, 7))
+        assertTrue(today.intersects(stopped.copy(untilAt = midnight + 1), now, 7))
+        assertTrue(today.intersects(stopped.copy(reason = GapReason.CLOCK), now, 7))
+        assertTrue(stopped.description().contains("手動停止"))
+        assertTrue(stopped.copy(reason = GapReason.ACCESS).description().contains("抜けの可能性"))
     }
 }

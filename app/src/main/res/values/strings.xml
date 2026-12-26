@@ -9,7 +9,6 @@
     <string name="event_disabled">Calendar off</string>
     <string name="event_all_day">%1$s All day</string>
     <string name="weather_unavailable">Weather unavailable</string>
-    <string name="weather_disabled">Weather off</string>
     <string name="weather_clear">Clear</string>
     <string name="weather_cloudy">Cloudy</string>
     <string name="weather_rain">Rain</string>
@@ -69,4 +68,9 @@
     <string name="quick_perm_denied_text">Allow notifications for LockCanvas in the app\'s notification settings to use this feature. Other features keep working without it.</string>
     <string name="quick_perm_open_settings">Open settings</string>
     <string name="history_search">Find notifications</string>
+    <string name="widget_calendar_permission">Calendar permission needed</string>
+    <string name="widget_location_permission">Location permission needed</string>
+    <string name="widget_event_failed">Calendar unavailable</string>
+    <string name="widget_updated">Updated %1$s</string>
+    <string name="todo_failed">Could not save. Check the number of tasks and free space, then try again.</string>
 </resources>

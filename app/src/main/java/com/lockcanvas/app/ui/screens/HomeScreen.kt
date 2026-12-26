@@ -1,6 +1,5 @@
 package com.lockcanvas.app.ui.screens
 
-import com.lockcanvas.app.engine.PixelLockLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
@@ -79,11 +78,15 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.data.SavedVersion
+import com.lockcanvas.app.data.WallpaperChange
+import com.lockcanvas.app.data.WallpaperTargets
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.SceneAnimation
 import com.lockcanvas.app.engine.WallpaperSurface
@@ -99,19 +102,20 @@ fun HomeScreen(
     activeDesignId: String,
     snapshot: DynamicDataSnapshot,
     chargingAnimationEnabled: Boolean,
-    isWallpaperActive: Boolean,
     snackbarHostState: SnackbarHostState,
     preview: CanvasDesign?,
     onPreview: (CanvasDesign) -> Unit,
     restorableIds: Set<String>,
     restoredIds: Set<String>,
     loadPreviousVersion: suspend (String) -> SavedVersion?,
+    wallpaperChange: WallpaperChange?,
     previousWallpaperId: String?,
-    onUndoWallpaperSwitch: (String, String) -> Unit,
+    wallpaperTargets: WallpaperTargets,
+    onRecheck: () -> Unit,
+    onUndoWallpaperSwitch: (WallpaperChange) -> Unit,
     onRestore: (SavedVersion) -> Unit,
     onBack: () -> Unit,
     onUse: (CanvasDesign) -> Unit,
-    homeActive: Boolean,
     pendingId: String?,
     saving: Boolean,
     pendingDraft: CanvasDesign?,
@@ -188,7 +192,9 @@ fun HomeScreen(
 
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    val inUse = activeDesignId.takeIf { isWallpaperActive || homeActive }
+    val isWallpaperActive = wallpaperTargets.lock
+    val homeActive = wallpaperTargets.home
+    val inUse = activeDesignId.takeIf { wallpaperTargets.inUse }
     val sections = remember(designs, inUse) {
         val remaining = designs.filterNot { it.id == inUse }
         listOf(
@@ -197,9 +203,40 @@ fun HomeScreen(
             "テンプレート" to remaining.filter { it.id in PresetDesigns.ids },
         ).filter { it.second.isNotEmpty() }
     }
-    val previousWallpaper = designs.firstOrNull { it.id == previousWallpaperId }
-        ?.takeIf { inUse != null && it.id != inUse }
-    var restoreTarget by remember { mutableStateOf<CanvasDesign?>(null) }
+    val recoverable = wallpaperChange?.takeIf { it.selectedId == inUse && it.canUndo(wallpaperTargets) }
+    val previousWallpaper = recoverable?.before
+    // Old installs saved an id only. Offer the current gallery item for inspection,
+    // without presenting it as a verified copy of the previously applied revision.
+    val legacyCandidate = if (wallpaperChange == null && inUse != null && previousWallpaperId != inUse) {
+        designs.firstOrNull { it.id == previousWallpaperId }
+    } else null
+    var confirmUndo by remember(recoverable, wallpaperTargets) { mutableStateOf(false) }
+    if (confirmUndo && recoverable != null && previousWallpaper != null) {
+        val current = designs.firstOrNull { it.id == activeDesignId }
+        val editedSinceSwitch = previousWallpaper.id != activeDesignId &&
+            designs.firstOrNull { it.id == previousWallpaper.id } != previousWallpaper
+        val affected = when {
+            homeActive && isWallpaperActive -> "ロック画面とホーム画面"
+            homeActive -> "ホーム画面"
+            else -> "ロック画面"
+        }
+        if (current != null) ComparisonDialog(
+            onDismissRequest = { confirmUndo = false },
+            title = "前の壁紙に戻しますか？",
+            confirmLabel = "前の壁紙に戻す",
+            enabled = !saving,
+            onConfirm = {
+                confirmUndo = false
+                onUndoWallpaperSwitch(recoverable)
+            },
+        ) {
+            DesignComparison(current, previousWallpaper, "現在", "戻り先",
+                "${affected}を「${previousWallpaper.name}」に戻します。" +
+                    if (editedSinceSwitch) "その後の編集は残し、前の版をコピーとして復元します。" else "",
+            ) { drawComparisonDesign(thumbnailRenderer, it, snapshot) }
+        }
+    }
+    var restoreTarget by remember(wallpaperTargets, activeDesignId) { mutableStateOf<CanvasDesign?>(null) }
     var previousVersion by remember(restoreTarget) { mutableStateOf<SavedVersion?>(null) }
     var versionLoaded by remember(restoreTarget) { mutableStateOf(false) }
     LaunchedEffect(restoreTarget) {
@@ -208,9 +245,12 @@ fun HomeScreen(
         versionLoaded = true
     }
     restoreTarget?.let { target ->
-        val effect = if (target.id == inUse) {
-            if (homeActive && isWallpaperActive) "ホームとロック画面も変わります。"
-            else if (homeActive) "ホーム画面も変わります。" else "ロック画面も変わります。"
+        val effect = if (target.id == activeDesignId && wallpaperTargets.protectActive) {
+            when {
+                !wallpaperTargets.known -> "設定先を再確認してから復元してください。"
+                homeActive && !isWallpaperActive -> "ホーム画面も変わります。"
+                else -> wallpaperTargets.impact
+            }
         } else ""
         val version = previousVersion
         val undoRestore = version?.undoRestore ?: (target.id in restoredIds)
@@ -218,7 +258,7 @@ fun HomeScreen(
             onDismissRequest = { restoreTarget = null },
             title = if (undoRestore) "復元を取り消しますか？" else "前の保存内容に戻しますか？",
             confirmLabel = if (undoRestore) "復元を取り消す" else "前の保存を復元",
-            enabled = !saving && version != null,
+            enabled = !saving && version != null && (target.id != activeDesignId || wallpaperTargets.known),
             onConfirm = {
                 version?.let(onRestore)
                 restoreTarget = null
@@ -256,14 +296,16 @@ fun HomeScreen(
             )
             return
         }
-        val applied = isWallpaperActive && preview.id == activeDesignId
+        val selected = preview.id == activeDesignId && designs.firstOrNull { it.id == activeDesignId } == preview
+        val applied = isWallpaperActive && selected
         val retry = !isWallpaperActive && preview.id == pendingId
-        var confirmFirstWallpaper by rememberSaveable(preview.id) { mutableStateOf(false) }
-        if (confirmFirstWallpaper) {
-            FirstWallpaperConfirmation(
-                onCancel = { confirmFirstWallpaper = false },
+        var confirmApply by remember(preview, wallpaperTargets, activeDesignId) { mutableStateOf(false) }
+        if (confirmApply) {
+            WallpaperConfirmation(
+                targets = wallpaperTargets,
+                onCancel = { confirmApply = false },
                 onContinue = {
-                    confirmFirstWallpaper = false
+                    confirmApply = false
                     onUse(preview)
                 },
             )
@@ -281,11 +323,6 @@ fun HomeScreen(
                     },
                     actions = {
                         TextButton(onClick = { expanded = true }) { Text("全画面") }
-                        if (preview.id in restorableIds) {
-                            TextButton(onClick = { restoreTarget = preview }, enabled = !saving) {
-                                Text(if (preview.id in restoredIds) "復元を取り消す" else "前の保存に戻す")
-                            }
-                        }
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack, enabled = !saving) {
@@ -300,7 +337,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 artwork = {
                     Canvas(
-                        Modifier.fillMaxHeight().aspectRatio(PixelLockLayout.previewAspect).clip(MaterialTheme.shapes.large)
+                        Modifier.fillMaxHeight().aspectRatio(portraitViewport().aspect).clip(MaterialTheme.shapes.large)
                             .clickable(onClickLabel = "全画面で確認") { expanded = true }
                             .surfaceExample(mode, snapshot.timeText, example),
                         onDraw = drawPreview,
@@ -310,17 +347,25 @@ fun HomeScreen(
             ) {
                 SurfacePicker(mode) { mode = it }
                 if (mode == WallpaperSurface.LOCK) LockExamplePicker(example)
+                val status = wallpaperTargets.previewStatus(selected, retry)
+                val saved = if (preview.id in PresetDesigns.ids) "" else "作品を保存済み"
+                val notApplied = wallpaperTargets.known && !retry && (!selected || !wallpaperTargets.inUse)
                 Text(
-                    if (applied) "ロック画面に設定済み" else wallpaperHint(homeActive, isWallpaperActive),
+                    buildList {
+                        if (saved.isNotEmpty()) add(saved)
+                        if (notApplied) add("壁紙には未適用")
+                    }.joinToString("・").let { if (it.isEmpty()) status else "$it\n$status" },
                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 Button(
                     onClick = {
                         when {
+                            !wallpaperTargets.known -> onRecheck()
                             applied -> onBack()
-                            !homeActive && !isWallpaperActive && !retry -> confirmFirstWallpaper = true
-                            else -> onUse(preview)
+                            retry && selected -> onUse(preview)
+                            else -> confirmApply = true
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -328,6 +373,7 @@ fun HomeScreen(
                 ) {
                     Text(
                         when {
+                            !wallpaperTargets.known -> "設定先を再確認"
                             applied -> "一覧に戻る"
                             retry -> "ロック画面の設定を再開"
                             isWallpaperActive -> "このデザインに切り替える"
@@ -338,11 +384,24 @@ fun HomeScreen(
                 }
                 if (previousWallpaper != null && preview.id == inUse) {
                     WallpaperUndoButton(previousWallpaper, !saving) {
-                        onUndoWallpaperSwitch(activeDesignId, previousWallpaper.id)
+                        confirmUndo = true
                     }
                 }
                 TextButton(onClick = requestEdit, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                     Text("自分好みに編集する")
+                }
+                if (preview.id in restorableIds && (previousWallpaper?.id != preview.id || preview.id in restoredIds)) {
+                    TextButton(onClick = { restoreTarget = preview }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (preview.id in restoredIds) "復元を取り消す" else "前の保存に戻す")
+                    }
+                }
+                if (selected && legacyCandidate != null) {
+                    LegacyWallpaperButton(legacyCandidate, !saving, onPreview)
+                } else if (selected && wallpaperChange?.targetsBefore?.inUse == false && (applied || retry)) {
+                    Text(EXTERNAL_WALLPAPER_HINT, style = MaterialTheme.typography.bodySmall)
+                } else if (selected && wallpaperTargets.known && wallpaperChange?.before != null && recoverable == null) {
+                    Text("端末の設定先が変わったため、前の壁紙には直接戻せません。一覧から選び直してください。",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -396,6 +455,24 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (!wallpaperTargets.known) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "recheck_wallpaper") {
+                    Column {
+                        Text(wallpaperTargets.impact)
+                        TextButton(onClick = onRecheck, enabled = !saving) { Text("設定先を再確認") }
+                    }
+                }
+            } else if (!isWallpaperActive && pendingId != null) {
+                val pending = designs.firstOrNull { it.id == pendingId }
+                if (pending != null) item(span = { GridItemSpan(maxLineSpan) }, key = "resume_wallpaper") {
+                    Column {
+                        if (homeActive && pending.id == activeDesignId) Text("ホームに反映済み・ロックは未確認")
+                        TextButton(onClick = { onPreview(pending) }, enabled = !saving) {
+                            Text("「${pending.name}」のロック画面設定を再開")
+                        }
+                    }
+                }
+            }
             if (pendingDraft != null) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "resume_draft") {
                     Button(onClick = onResumeDraft, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -417,8 +494,13 @@ fun HomeScreen(
             if (previousWallpaper != null) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "undo_wallpaper_switch") {
                     WallpaperUndoButton(previousWallpaper, !saving) {
-                        onUndoWallpaperSwitch(activeDesignId, previousWallpaper.id)
+                        confirmUndo = true
                     }
+                }
+            }
+            if (legacyCandidate != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "previous_wallpaper_candidate") {
+                    LegacyWallpaperButton(legacyCandidate, !saving, onPreview)
                 }
             }
             sections.forEach { (label, group) ->
@@ -433,9 +515,10 @@ fun HomeScreen(
                         chargingAnimationEnabled = chargingAnimationEnabled,
                         isActive = isActive,
                         badge = when {
-                            isActive && isWallpaperActive -> "設定済み"
-                            design.id == pendingId -> "設定を再開"
+                            isActive && isWallpaperActive && homeActive -> "ロックとホームで使用中"
+                            isActive && isWallpaperActive -> "ロックに使用中"
                             isActive -> "ホームで使用中"
+                            design.id == pendingId -> "設定を再開"
                             else -> null
                         },
                         undoRestore = design.id in restoredIds,
@@ -473,6 +556,15 @@ fun HomeScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun LegacyWallpaperButton(previous: CanvasDesign, enabled: Boolean, onPreview: (CanvasDesign) -> Unit) {
+    TextButton(
+        onClick = { onPreview(previous) }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text("以前の作品「${previous.name}」を確認", textAlign = TextAlign.Center)
     }
 }
 

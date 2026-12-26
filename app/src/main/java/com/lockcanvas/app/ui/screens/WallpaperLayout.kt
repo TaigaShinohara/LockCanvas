@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun WallpaperLayout(
     modifier: Modifier,
+    controlsMaxFraction: Float = .76f,
     artwork: @Composable BoxScope.() -> Unit,
     controls: @Composable ColumnScope.() -> Unit,
 ) {
@@ -35,7 +36,7 @@ internal fun WallpaperLayout(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = this@BoxWithConstraints.maxHeight * 0.76f)
+                        .heightIn(max = this@BoxWithConstraints.maxHeight * controlsMaxFraction)
                         .verticalScroll(rememberScrollState()),
                     content = controls,
                 )

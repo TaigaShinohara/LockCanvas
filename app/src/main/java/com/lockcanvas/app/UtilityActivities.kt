@@ -24,7 +24,11 @@ class HistoryActivity : ComponentActivity() {
             LockCanvasTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.navigationBarsPadding()) {
-                        HistoryScreen(onBack = ::finish, openSettings = intent.getBooleanExtra("settings", false))
+                        HistoryScreen(
+                            onBack = ::finish,
+                            openSettings = intent.getBooleanExtra("settings", false),
+                            openTrends = intent.getBooleanExtra("trends", false),
+                        )
                     }
                 }
             }

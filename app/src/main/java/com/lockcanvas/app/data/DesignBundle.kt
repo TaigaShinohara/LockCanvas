@@ -38,14 +38,17 @@ internal data class DesignBundle(
         const val MAX_IMAGE_BYTES = 8_000_000
         const val MAX_IMAGES = 30
 
-        fun encode(design: CanvasDesign, readImage: (String) -> ByteArray?): String {
-            val images = design.elements.filterIsInstance<ImageElement>()
+        fun encode(design: CanvasDesign, requireAll: Boolean = false, readImage: (String) -> ByteArray?): String {
+            val references = design.elements.filterIsInstance<ImageElement>()
                 .map { it.uriString }.filter { it.isNotBlank() }.distinct()
-                .mapNotNull { uri ->
-                    val bytes = readImage(uri)?.takeIf { it.size in 1..MAX_IMAGE_BYTES } ?: return@mapNotNull null
-                    uri to Base64.getEncoder().encodeToString(bytes)
-                }.take(MAX_IMAGES).toMap()
-            return LockCanvasJson.encodeToString(DesignBundle(design = design, images = images))
+            val images = references.take(MAX_IMAGES).mapNotNull { uri ->
+                val bytes = readImage(uri)?.takeIf { it.size in 1..MAX_IMAGE_BYTES } ?: return@mapNotNull null
+                uri to Base64.getEncoder().encodeToString(bytes)
+            }.toMap()
+            if (requireAll) require(images.size == references.size)
+            return LockCanvasJson.encodeToString(DesignBundle(design = design, images = images)).also {
+                if (requireAll) require(it.toByteArray(Charsets.UTF_8).size <= MAX_FILE_CHARS)
+            }
         }
 
         fun decode(raw: String): Decoded {
@@ -89,6 +92,16 @@ internal data class DesignBundle(
                 element.copy(uriString = local)
             }
             return decoded.design.copy(id = newId, elements = elements, updatedAtEpochMs = now)
+        }
+
+        /** Never treat an omitted or unwritable photo as an intentional empty placeholder. */
+        fun importComplete(decoded: Decoded.Ok, saveImage: (ByteArray) -> String?): CanvasDesign? {
+            val required = decoded.design.elements.filterIsInstance<ImageElement>().filter { it.uriString.isNotBlank() }
+            if (required.any { it.uriString !in decoded.images }) return null
+            val result = toLocalDesign(decoded, saveImage)
+            return result.takeIf { design ->
+                design.elements.filterIsInstance<ImageElement>().count { it.uriString.isNotBlank() } == required.size
+            }
         }
     }
 }

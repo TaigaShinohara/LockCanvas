@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lockcanvas.app.data.WallpaperTargets
 import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.model.PresetDesigns
 
@@ -74,13 +75,14 @@ import com.lockcanvas.app.model.PresetDesigns
 fun SettingsInfoScreen(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
-    onResetToPresets: () -> Unit,
+    wallpaperTargets: WallpaperTargets,
+    onResetToPresets: (WallpaperTargets) -> Unit,
     optionalFeatures: Set<OptionalFeature>,
     onSetOptionalFeature: (OptionalFeature, Boolean) -> Unit,
     onOpenTodo: () -> Unit = {},
     onHistorySettings: () -> Unit = {},
 ) {
-    var showResetDialog by remember { mutableStateOf(false) }
+    var reset by remember { mutableStateOf<WallpaperTargets?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -192,7 +194,7 @@ fun SettingsInfoScreen(
             )
             SettingsSectionLabel("取り消せない操作", MaterialTheme.colorScheme.error)
             TextButton(
-                onClick = { showResetDialog = true },
+                onClick = { reset = wallpaperTargets },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -214,23 +216,32 @@ fun SettingsInfoScreen(
         }
     }
 
-    if (showResetDialog) {
+    reset?.let { expected ->
+        val known = expected.known && expected == wallpaperTargets
+        val effect = when {
+            !known -> "壁紙の設定先を確認できません。設定画面を開き直してください。"
+            expected.lock && expected.home -> "ロック画面とホームの壁紙が変わります。"
+            expected.home -> "ホームの壁紙が変わります。"
+            expected.lock -> "ロック画面の壁紙が変わります。"
+            else -> ""
+        }
         AlertDialog(
-            onDismissRequest = { showResetDialog = false },
+            onDismissRequest = { reset = null },
             title = { Text("初期状態に戻しますか？") },
-            text = { Text("作成・保存したデザインをすべて削除し、最初のテンプレート ${PresetDesigns.all().size} 種類だけに戻します。この操作は取り消せません。") },
+            text = { Text("${effect}作成・保存したデザインをすべて削除し、最初のテンプレート ${PresetDesigns.all().size} 種類だけに戻します。前の作品と復元用の写真も失われます。この操作は取り消せません。") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showResetDialog = false
-                        onResetToPresets()
+                        reset = null
+                        onResetToPresets(expected)
                     },
+                    enabled = known,
                 ) {
                     Text("すべて削除して初期化", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
+                TextButton(onClick = { reset = null }) {
                     Text("キャンセル")
                 }
             },
@@ -302,11 +313,15 @@ private fun OptionalFeatureSection(
     )
     FeatureSwitch(
         label = "壁紙に次の予定を表示",
-        checked = calendarGranted && OptionalFeature.WALLPAPER_CALENDAR in enabled,
+        checked = OptionalFeature.WALLPAPER_CALENDAR in enabled,
+        description = if (!calendarGranted && OptionalFeature.WALLPAPER_CALENDAR in enabled)
+            "許可がないため停止中です。許可すると再び表示します。ここでオフにできます。" else null,
     ) { change(OptionalFeature.WALLPAPER_CALENDAR, it, Manifest.permission.READ_CALENDAR) }
     FeatureSwitch(
         label = "ウィジェットに次の予定を表示",
-        checked = calendarGranted && OptionalFeature.WIDGET_CALENDAR in enabled,
+        checked = OptionalFeature.WIDGET_CALENDAR in enabled,
+        description = if (!calendarGranted && OptionalFeature.WIDGET_CALENDAR in enabled)
+            "許可がないため停止中です。許可すると再び表示します。ここでオフにできます。" else null,
     ) { change(OptionalFeature.WIDGET_CALENDAR, it, Manifest.permission.READ_CALENDAR) }
     FeatureSwitch(
         label = "予定のタイトルも表示",
@@ -322,11 +337,15 @@ private fun OptionalFeatureSection(
     )
     FeatureSwitch(
         label = "壁紙に天気を表示",
-        checked = locationGranted && OptionalFeature.WALLPAPER_WEATHER in enabled,
+        checked = OptionalFeature.WALLPAPER_WEATHER in enabled,
+        description = if (!locationGranted && OptionalFeature.WALLPAPER_WEATHER in enabled)
+            "許可がないため停止中です。許可すると再び表示します。ここでオフにできます。" else null,
     ) { change(OptionalFeature.WALLPAPER_WEATHER, it, Manifest.permission.ACCESS_COARSE_LOCATION) }
     FeatureSwitch(
         label = "ウィジェットに天気を表示",
-        checked = locationGranted && OptionalFeature.WIDGET_WEATHER in enabled,
+        checked = OptionalFeature.WIDGET_WEATHER in enabled,
+        description = if (!locationGranted && OptionalFeature.WIDGET_WEATHER in enabled)
+            "許可がないため停止中です。許可すると再び表示します。ここでオフにできます。" else null,
     ) { change(OptionalFeature.WIDGET_WEATHER, it, Manifest.permission.ACCESS_COARSE_LOCATION) }
 
     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

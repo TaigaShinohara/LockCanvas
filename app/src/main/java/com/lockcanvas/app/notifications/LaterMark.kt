@@ -19,9 +19,14 @@ internal object LaterMark {
         choice.value ?: prefs(context).getBoolean("enabled", false).also { choice.compareAndSet(null, it) }
 
     fun set(context: Context, value: Boolean) {
+        if (!value) invalidate()
         choice.value = value
         prefs(context).edit().putBoolean("enabled", value).apply()
         if (value) CaptureStore.get(context).refresh()
+    }
+
+    fun invalidate() {
+        until.value = 0L
     }
 
     fun update(state: CaptureState) {
@@ -29,7 +34,7 @@ internal object LaterMark {
     }
 
     internal fun deadline(state: CaptureState) = if (state.failed || !state.access) 0L
-        else state.rows.filter { it.held }.maxOfOrNull { it.expiresAt } ?: 0L
+        else state.counts.heldUntil ?: state.rows.filter { it.held }.maxOfOrNull { it.expiresAt } ?: 0L
 
     fun visible(flags: Int, locked: Boolean, preview: Boolean, deadline: Long, now: Long) =
         flags == WallpaperManager.FLAG_LOCK && locked && !preview && deadline > now

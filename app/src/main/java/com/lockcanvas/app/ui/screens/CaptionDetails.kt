@@ -78,6 +78,7 @@ internal fun CaptionChange.otherChanges(): List<String> {
         "傾き".takeIf { before.rotationDegrees != after.rotationDegrees },
         "透明度".takeIf { before.alpha != after.alpha },
         "重なり順".takeIf { before.zIndex != after.zIndex },
+        "文字の影".takeIf { before.contrastShadow != after.contrastShadow },
         "動き・発光".takeIf { before.fx != after.fx || before.glowDp != after.glowDp },
         "文字の自動更新".takeIf { before.dynamicTemplate != after.dynamicTemplate },
     )

@@ -27,6 +27,12 @@ class CaptureService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) =
         store.receive(this, sbn, null, rankingMap)
 
+    // The short callbacks still establish disappearance, never who dismissed it.
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = store.receive(this, sbn, 0)
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap) =
+        store.receive(this, sbn, 0)
+
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) =
         store.receive(this, sbn, reason)
 }
@@ -94,6 +100,9 @@ internal data class Change(
     val canOpen: Boolean = false,
 ) {
     fun apply(previous: HistoryRow?, label: String, now: Long, days: Int): HistoryRow? {
+        // A late callback for a previous incarnation of a reused key must not
+        // end the newer posting or replace its text with an older snapshot.
+        if (previous != null && at < previous.updatedAt) return previous
         if (reason != null) return previous?.copy(active = false, reason = reason, canOpen = false)
         val allowed = textAllowed && previous?.textAllowed != false
         return (previous ?: HistoryRow(

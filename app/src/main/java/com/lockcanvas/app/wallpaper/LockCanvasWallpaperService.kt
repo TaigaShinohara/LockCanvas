@@ -22,6 +22,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.lockcanvas.app.notifications.LaterMark
 import com.lockcanvas.app.notifications.CaptureStore
+import com.lockcanvas.app.notifications.CaptureService
 import com.lockcanvas.app.ui.guide.historyEnabled
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.data.FeatureSettings
@@ -68,7 +69,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             // arrive before KeyguardManager updates or be absent on swipe unlock.
             if (engineVisible && !isPreview && surfaceMode == WallpaperSurface.LOCK && unlockCheck?.isActive != true) {
                 unlockCheck = engineScope.launch {
-                    while (engineVisible && surfaceMode == WallpaperSurface.LOCK) {
+                    while (engineVisible && isInteractive && surfaceMode == WallpaperSurface.LOCK) {
                         delay(500)
                         if (keyguard?.isKeyguardLocked == false) {
                             updateSurfaceMode()
@@ -78,6 +79,24 @@ class LockCanvasWallpaperService : WallpaperService() {
                     }
                 }
             }
+        }
+
+        private fun verifyMarkAccess() {
+            if (!historyEnabled || isPreview || Build.VERSION.SDK_INT < 34 ||
+                !LaterMark.enabled(applicationContext)) return
+            // Do not reuse a previous unlock's permission after screen-off. Only
+            // check at surface transitions, never per animation frame.
+            val allowed = runCatching {
+                getSystemService(android.app.NotificationManager::class.java)
+                    ?.isNotificationListenerAccessGranted(
+                        android.content.ComponentName(applicationContext, CaptureService::class.java)
+                    ) == true
+            }.getOrDefault(false)
+            if (!allowed) {
+                markUntil = 0L
+                LaterMark.invalidate()
+            }
+            CaptureStore.get(applicationContext).refresh()
         }
 
         private val renderer = CanvasSceneRenderer(applicationContext)
@@ -174,7 +193,10 @@ class LockCanvasWallpaperService : WallpaperService() {
                         refreshStickyBatteryState()
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
-                        if (action == Intent.ACTION_SCREEN_ON) markWake()
+                        if (action == Intent.ACTION_SCREEN_ON) {
+                            verifyMarkAccess()
+                            markWake()
+                        } else unlockCheck?.cancel()
                         syncTilt()
                         restartEnvironmentUpdates()
                     }
@@ -279,8 +301,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             engineVisible = visible
             if (!visible) unlockCheck?.cancel()
             if (visible) {
-                if (historyEnabled && !isPreview && Build.VERSION.SDK_INT >= 34 &&
-                    LaterMark.enabled(applicationContext)) CaptureStore.get(applicationContext).refresh()
+                verifyMarkAccess()
                 updateSurfaceMode()
                 markWake()
                 registerReceiversIfNeeded()

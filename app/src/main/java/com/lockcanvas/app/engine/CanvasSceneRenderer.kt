@@ -42,6 +42,7 @@ import kotlin.math.sin
 class CanvasSceneRenderer(
     private val context: Context? = null,
 ) {
+    internal var lockProbe: LockProbe? = null
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -132,7 +133,7 @@ class CanvasSceneRenderer(
             )
         }
         val target = surface.adjusted(design)
-        val area = target.area(height > width)
+        val area = target.area(height > width, lockProbe?.pixel ?: PixelLockLayout.enabled)
         val fit = placement(target, sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
             canvas.save()
@@ -202,6 +203,9 @@ class CanvasSceneRenderer(
                 is ImageElement -> drawImage(canvas, width, height, unitScale, element)
                 is AnalogClockElement -> drawAnalogClock(canvas, width, unitScale, element, snapshot)
             }
+            if (lockProbe != null && element !is TextElement && !element.isBackdrop()) {
+                lockProbe?.bounds(canvas, elementBounds, if (element is AnalogClockElement) element.id else null)
+            }
             frameAlpha = 1f
             frameHue = 0f
             frameTextReveal = 1f
@@ -258,7 +262,7 @@ class CanvasSceneRenderer(
         fxPaint.color = Color.argb(168, 3, 8, 14)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fxPaint)
 
-        val area = surface.area(height > width)
+        val area = surface.area(height > width, lockProbe?.pixel ?: PixelLockLayout.enabled)
         val centerX = width * (area.left + area.right) / 2f
         val centerY = height * (area.top + area.bottom) / 2f
         val pulse = 0.5f + 0.5f * sin(animationTimeSec * 2.2f)
@@ -343,7 +347,10 @@ class CanvasSceneRenderer(
             val ry = (rect.height() * c + rect.width() * s) * item.scale / 2
             group.union(x - rx, y - ry, x + rx, y + ry)
         }
-        return surface.fit(width.toFloat(), height.toFloat(), group.left, group.top, group.right, group.bottom)
+        return surface.fit(
+            width.toFloat(), height.toFloat(), group.left, group.top, group.right, group.bottom,
+            lockProbe?.pixel ?: PixelLockLayout.enabled,
+        )
     }
 
     fun hitTestElement(
@@ -641,7 +648,14 @@ class CanvasSceneRenderer(
         textPaint.color = applyAlpha(element.colorArgb.toInt(), alphaFactor)
         configureTextPaint(element, unitScale)
         val lines = captionLines(resolvedText, unitScale)
-        if (element.glowDp > 0f) {
+        if (element.contrastShadow) {
+            val ink = if (androidx.core.graphics.ColorUtils.calculateLuminance(textPaint.color) > .18)
+                Color.BLACK else Color.WHITE
+            textPaint.setShadowLayer(
+                2f * unitScale, 0f, .7f * unitScale,
+                androidx.core.graphics.ColorUtils.setAlphaComponent(ink, textPaint.alpha),
+            )
+        } else if (element.glowDp > 0f) {
             textPaint.setShadowLayer(
                 element.glowDp * unitScale,
                 0f,
@@ -681,6 +695,11 @@ class CanvasSceneRenderer(
         for (line in lines) {
             val lw = textPaint.measureText(line)
             if (lw > maxLineWidth) maxLineWidth = lw
+            if (remaining > 0) lockProbe?.line(
+                canvas, element.id, textPaint, lw, baselineY,
+                if (element.gradientColorArgb == 0L) null else applyAlpha(element.gradientColorArgb.toInt(), 1f),
+                totalHeight,
+            )
             if (remaining >= line.length) {
                 canvas.drawText(line, 0f, baselineY, textPaint)
             } else if (remaining > 0) {
@@ -735,6 +754,7 @@ class CanvasSceneRenderer(
                     textPaint.textSize = (h * 0.62f).coerceIn(10f * unitScale, 18f * unitScale)
                     textPaint.typeface = Typeface.DEFAULT_BOLD
                     textPaint.getTextBounds(label, 0, label.length, textBounds)
+                    lockProbe?.line(canvas, element.id, textPaint, textPaint.measureText(label), textBounds.height() / 2f)
                     canvas.drawText(label, 0f, textBounds.height() / 2f, textPaint)
                 }
                 RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
@@ -760,6 +780,7 @@ class CanvasSceneRenderer(
                     textPaint.textSize = (diameter * 0.24f).coerceAtLeast(12f * unitScale)
                     textPaint.typeface = Typeface.DEFAULT_BOLD
                     textPaint.getTextBounds(label, 0, label.length, textBounds)
+                    lockProbe?.line(canvas, element.id, textPaint, textPaint.measureText(label), textBounds.height() / 2f)
                     canvas.drawText(label, 0f, textBounds.height() / 2f, textPaint)
                 }
                 RectF(-radius, -radius, radius, radius)
@@ -792,10 +813,11 @@ class CanvasSceneRenderer(
             canvas.clipPath(workClipPath)
 
             // Restrict panning to overflow so the frame remains covered.
-            val scale = maxOf(w / bitmap.width.toFloat(), h / bitmap.height.toFloat())
-            val zoom = element.cropZoom.coerceIn(1f, 3f)
-            val drawW = bitmap.width * scale * zoom
-            val drawH = bitmap.height * scale * zoom
+            val aspect = bitmap.width.toFloat() / bitmap.height
+            lockProbe?.image(element, aspect)
+            val cover = coverProjection(aspect, w / h, element.cropZoom)
+            val drawW = w * cover.width
+            val drawH = h * cover.height
             val x = bounds.left - (drawW - w) * element.cropX.coerceIn(0f, 1f)
             val y = bounds.top - (drawH - h) * element.cropY.coerceIn(0f, 1f)
             val dest = RectF(x, y, x + drawW, y + drawH)
@@ -812,7 +834,9 @@ class CanvasSceneRenderer(
             }
             fillPaint.alpha = 255
             canvas.restore()
-        } else if (showMissingImagePlaceholder) {
+        } else if (!showMissingImagePlaceholder) {
+            lockProbe?.image(element, null)
+        } else {
             fillPaint.color = applyAlpha(Color.argb(60, 148, 163, 184), alphaFactor)
             strokePaint.color = applyAlpha(Color.argb(140, 203, 213, 225), alphaFactor)
             strokePaint.strokeWidth = 1.5f * unitScale

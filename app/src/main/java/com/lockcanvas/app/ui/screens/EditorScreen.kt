@@ -1,6 +1,5 @@
 package com.lockcanvas.app.ui.screens
 
-import com.lockcanvas.app.engine.PixelLockLayout
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -141,6 +141,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.data.OptionalFeature
+import com.lockcanvas.app.data.WallpaperTargets
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.engine.SceneAnimation
@@ -188,11 +189,10 @@ fun EditorScreen(
     onDiscard: () -> Unit,
     onSave: () -> Unit,
     saving: Boolean,
-    homeActive: Boolean,
-    lockActive: Boolean,
+    wallpaperTargets: WallpaperTargets,
+    onRecheck: () -> Unit,
     saveAsCopy: Boolean,
     savedDesign: CanvasDesign?,
-    affectsActiveWallpaper: Boolean,
     onRenameDesign: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -364,19 +364,19 @@ fun EditorScreen(
         editedTextId = id
         textDialogOpen = true
     }
-    var confirmSave by rememberSaveable { mutableStateOf(false) }
-    var applyAfterConfirmation by rememberSaveable { mutableStateOf(false) }
-    var confirmFirstWallpaper by rememberSaveable { mutableStateOf(false) }
+    var confirmSave by remember(savedDesign, wallpaperTargets) { mutableStateOf(false) }
+    var applyAfterConfirmation by remember(savedDesign, wallpaperTargets) { mutableStateOf(false) }
+    var confirmApply by remember(savedDesign, wallpaperTargets) { mutableStateOf(false) }
     val canOverwrite = savedDesign != null && savedDesign.id !in PresetDesigns.ids && state.hasUnsavedChanges
     val requestSave: (Boolean) -> Unit = { apply ->
         onFinishInspectorEdit()
-        if (canOverwrite && (apply || !saveAsCopy)) {
+        if (apply && !wallpaperTargets.known) {
+            onRecheck()
+        } else if (canOverwrite && (apply || !saveAsCopy)) {
             applyAfterConfirmation = apply
             confirmSave = true
-        } else if (apply && !homeActive && !lockActive) {
-            confirmFirstWallpaper = true
         } else if (apply) {
-            onApplyWallpaperClick()
+            confirmApply = true
         } else {
             onSave()
         }
@@ -385,13 +385,11 @@ fun EditorScreen(
     val configuration = LocalConfiguration.current
     val availableWidth = configuration.screenWidthDp / LocalDensity.current.fontScale
     val compact = availableWidth < 360
-    val shortAction = compact || (configuration.screenWidthDp > configuration.screenHeightDp && availableWidth < 570)
     val panelHeight = (configuration.screenHeightDp * 0.44f).dp.coerceIn(140.dp, 300.dp)
     val saveLabel = when {
-        state.design.id in PresetDesigns.ids -> "新しく保存"
-        saveAsCopy -> "コピーを保存"
+        saveAsCopy || state.design.id in PresetDesigns.ids -> "コピーを保存"
         canOverwrite -> "上書き保存"
-        else -> "保存だけ"
+        else -> "作品を保存"
     }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
@@ -575,36 +573,36 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                if (homeActive || !lockActive) {
+                if (wallpaperTargets.home || !wallpaperTargets.known) {
                     Text(
-                        wallpaperHint(homeActive, lockActive), style = MaterialTheme.typography.bodySmall,
+                        if (wallpaperTargets.known) "保存だけなら壁紙は変わりません。設定するとホームにも反映されます。"
+                        else "設定先が不明です。作品は保存できます。",
+                        style = MaterialTheme.typography.bodySmall,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     )
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { requestSave(false) }, enabled = !saving) { Text(saveLabel) }
-                    Button(
-                        onClick = { requestSave(true) },
-                        enabled = !saving,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            when {
-                                canOverwrite -> "上書きして壁紙に設定"
-                                shortAction -> "保存して設定"
-                                else -> "保存してロック画面に設定"
-                            },
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
+                WallpaperEditorActions(
+                    stacked = compact,
+                    saveLabel = saveLabel,
+                    applyLabel = when {
+                        !wallpaperTargets.known -> "設定先を再確認"
+                        canOverwrite -> "上書きして壁紙に設定"
+                        state.hasUnsavedChanges || state.isNew -> "保存して壁紙に設定"
+                        else -> "壁紙に設定"
+                    },
+                    enabled = !saving,
+                    onSave = { requestSave(false) },
+                    onApply = { requestSave(true) },
+                )
+                if (previewMode && mode == WallpaperSurface.LOCK) {
+                    LockReviewEntry(
+                        state.design, effectiveSnapshot, showChargingAnimation, example, renderer,
+                        enabled = !saving, update = onUpdateDesign,
+                    ) { manual ->
+                        PhotoAdjustments(state.design, onUpdateDesign, onFinishInspectorEdit, manual)
                     }
-                }
-                if (previewMode) PhotoAdjustments(state.design, onUpdateDesign, onFinishInspectorEdit)
+                } else if (previewMode) PhotoAdjustments(state.design, onUpdateDesign, onFinishInspectorEdit)
             }
 
             // Expandable Tool Panel above Dock (Progressive Disclosure)
@@ -893,27 +891,20 @@ fun EditorScreen(
         )
     }
 
-    if (confirmFirstWallpaper) {
-        FirstWallpaperConfirmation(
-            onCancel = { confirmFirstWallpaper = false },
+    if (confirmApply) {
+        WallpaperConfirmation(
+            targets = wallpaperTargets,
+            onCancel = { confirmApply = false },
             onContinue = {
-                confirmFirstWallpaper = false
+                confirmApply = false
                 onApplyWallpaperClick()
             },
         )
     }
 
     if (confirmSave && savedDesign != null) {
-        val impact = when {
-            !applyAfterConfirmation -> ""
-            homeActive && lockActive -> " ホーム画面とロック画面が変わります。"
-            lockActive -> " ロック画面が変わります。"
-            homeActive -> " ホーム画面が変わります。ロック画面の設定先は次の画面で選びます。"
-            else -> " 次に設定先を選択。ホームも変わる場合があります。"
-        }
-        val affectsWithoutApply = !applyAfterConfirmation && affectsActiveWallpaper && (homeActive || lockActive)
-        val notice = "「${savedDesign.name}」　直前の保存のみ復元できます。" +
-            if (affectsWithoutApply) " 使用中の壁紙にも反映されます。" else impact
+        val notice = "「${savedDesign.name}」の直前の保存内容を残します。" +
+            if (applyAfterConfirmation) wallpaperTargets.impact else "壁紙は変わりません。"
         ComparisonDialog(
             onDismissRequest = { confirmSave = false },
             title = if (applyAfterConfirmation) "上書きして壁紙に設定" else "上書き保存しますか？",
@@ -924,8 +915,8 @@ fun EditorScreen(
                 if (applyAfterConfirmation) onApplyWallpaperClick() else onSave()
             },
         ) {
-            val extra = if (applyAfterConfirmation && !homeActive && !lockActive) {
-                "以前の壁紙に戻すには、端末の設定で選び直してください。"
+            val extra = if (applyAfterConfirmation && !wallpaperTargets.inUse) {
+                EXTERNAL_WALLPAPER_HINT
             } else ""
             DesignComparison(savedDesign, state.design.copy(updatedAtEpochMs = 0L), "保存済み", "保存後", notice, extra) {
                 drawComparisonDesign(renderer, it, effectiveSnapshot)
@@ -1045,7 +1036,7 @@ private fun InteractiveCanvasStage(
     Surface(
         modifier = Modifier
             .fillMaxHeight()
-            .aspectRatio(PixelLockLayout.previewAspect),
+            .aspectRatio(portraitViewport().aspect),
         shape = MaterialTheme.shapes.large,
         color = Color.Black,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1596,6 +1587,21 @@ private fun ElementInspectorPanel(
             }
 
             AdvancedSection(title = "もっと飾る（光・間隔・グラデーション）") {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(element.contrastShadow, role = Role.Switch) { checked ->
+                            onUpdateElement(element.id, true) { el ->
+                                if (el is TextElement) el.copy(contrastShadow = checked) else el
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("文字の影を強くする", Modifier.weight(1f))
+                    Switch(checked = element.contrastShadow, onCheckedChange = null)
+                }
+                if (element.contrastShadow) Text(
+                    "ネオンを調整すると通常の影に戻ります", style = MaterialTheme.typography.bodySmall,
+                )
                 LabeledSlider(
                     label = "ネオンのように光らせる",
                     valueText = if (element.glowDp <= 0f) "なし" else "${element.glowDp.roundToInt()}",
@@ -1604,7 +1610,7 @@ private fun ElementInspectorPanel(
                     onValueChangeFinished = onFinishInspectorEdit,
                     onValueChange = { v ->
                         onUpdateElement(element.id, false) { el ->
-                            if (el is TextElement) el.copy(glowDp = if (v < 1f) 0f else v) else el
+                            if (el is TextElement) el.copy(glowDp = if (v < 1f) 0f else v, contrastShadow = false) else el
                         }
                     },
                 )
@@ -1967,6 +1973,7 @@ private fun PhotoAdjustments(
     design: CanvasDesign,
     update: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
     finish: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val photo = design.elements.firstOrNull { it.isFullBackground() } as? ImageElement ?: return
     fun change(record: Boolean, edit: (ImageElement) -> ImageElement) {
@@ -1977,7 +1984,7 @@ private fun PhotoAdjustments(
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Text("写真の構図", style = MaterialTheme.typography.titleSmall)
+        Text("写真の構図", modifier = modifier, style = MaterialTheme.typography.titleSmall)
         Text("写真が枠からはみ出す方向に動かせます。動かないときは拡大してください。", style = MaterialTheme.typography.bodySmall)
         LabeledSlider("写真の拡大", "${(photo.cropZoom * 100).roundToInt()}%", photo.cropZoom, 1f..3f,
             { value -> change(false) { it.copy(cropZoom = value) } }, finish)

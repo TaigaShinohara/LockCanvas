@@ -146,6 +146,8 @@ data class TextElement(
     val glowDp: Float = 0f,
     /** Bottom color of a vertical gradient. 0 means a single color. */
     val gradientColorArgb: Long = 0L,
+    /** A short, high-contrast shadow in place of the ordinary shadow or glow. */
+    val contrastShadow: Boolean = false,
 ) : CanvasElement()
 
 @Serializable

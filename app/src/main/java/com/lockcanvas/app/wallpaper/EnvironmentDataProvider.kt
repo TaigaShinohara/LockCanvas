@@ -44,7 +44,11 @@ internal object EnvironmentDataProvider {
     private const val CACHE = "environment_cache"
     private val forecastMutex = Mutex()
 
-    data class Weather(val kind: String, val tempText: String)
+    data class Weather(val kind: String, val tempText: String, val fetchedAt: Long = 0L) {
+        fun valid(now: Long) = fetchedAt > 0 && now - fetchedAt in 0..WEATHER_MAX_AGE_MS
+        fun showTime(now: Long) = valid(now) && now - fetchedAt >= WEATHER_REFRESH_MS
+    }
+    data class CalendarResult(val event: NextEvent? = null, val failed: Boolean = false)
     data class NextEvent(val timeLabel: String, val title: String?, val startsAt: Long, val allDay: Boolean) {
         fun describe(includeTitle: Boolean): String =
             if (includeTitle && title != null) "$timeLabel $title" else timeLabel
@@ -193,10 +197,11 @@ internal object EnvironmentDataProvider {
         if (!hasLocationPermission(context)) return null
         val cache = context.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - cache.getLong("weather_at", 0) !in 0..WEATHER_MAX_AGE_MS ||
+        val fetchedAt = cache.getLong("weather_at", 0)
+        if (now - fetchedAt !in 0..WEATHER_MAX_AGE_MS ||
             now - cache.getLong("location_at", 0) !in 0..LOCATION_MAX_AGE_MS) return null
         val kind = cache.getString("weather_kind", null) ?: return null
-        return Weather(kind, cache.getString("temperature", "").orEmpty())
+        return Weather(kind, cache.getString("temperature", "").orEmpty(), fetchedAt)
     }
 
     private fun fetchWeather(latitude: Float, longitude: Float): Weather? {
@@ -230,8 +235,12 @@ internal object EnvironmentDataProvider {
         else -> DynamicDataSnapshot.WEATHER_UNKNOWN
     }
 
-    suspend fun nextEvent(context: Context, includeTitle: Boolean): NextEvent? = withContext(Dispatchers.IO) {
-        if (!hasCalendarPermission(context)) return@withContext null
+    suspend fun nextEvent(context: Context, includeTitle: Boolean): NextEvent? =
+        calendar(context, includeTitle).event
+
+    suspend fun calendar(context: Context, includeTitle: Boolean): CalendarResult = withContext(Dispatchers.IO) {
+        val unavailable = CalendarResult(failed = true)
+        if (!hasCalendarPermission(context)) return@withContext unavailable
         val now = System.currentTimeMillis()
         val dayMs = 24L * 60 * 60 * 1000
         val windowStart = now - dayMs
@@ -262,7 +271,8 @@ internal object EnvironmentDataProvider {
                         nextPosition = cursor.position
                     }
                 }
-                if (!cursor.moveToPosition(nextPosition)) return@use null
+                if (nextPosition < 0) return@use CalendarResult()
+                if (!cursor.moveToPosition(nextPosition)) return@use unavailable
 
                 val allDay = cursor.getInt(1) == 1
                 val title = if (includeTitle) cursor.getString(2)?.replace('\n', ' ')?.trim()
@@ -274,14 +284,13 @@ internal object EnvironmentDataProvider {
                 } else {
                     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(date)
                 }
-                NextEvent(label, title, nextStart, allDay)
-            }
-        } catch (_: SecurityException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: android.database.SQLException) {
-            null
+                CalendarResult(NextEvent(label, title, nextStart, allDay))
+            } ?: unavailable
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            // Providers can disappear or reject a query after the permission check.
+            unavailable
         }
     }
 

@@ -62,7 +62,7 @@ class TodoViewModel(application: Application) : AndroidViewModel(application) {
     val todos: StateFlow<List<TodoItem>> = repository.todos
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun add(title: String) { viewModelScope.launch { repository.add(title) } }
+    suspend fun add(title: String) = try { repository.add(title) } catch (_: java.io.IOException) { false }
     fun setDone(id: String, done: Boolean) { viewModelScope.launch { repository.setDone(id, done) } }
     fun rename(id: String, title: String) { viewModelScope.launch { repository.rename(id, title) } }
     fun remove(id: String) { viewModelScope.launch { repository.remove(id) } }
@@ -81,10 +81,18 @@ fun TodoScreen(
 
     BackHandler(onBack = onBack)
 
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     fun submitNew() {
+        if (busy) return
         if (TodoOps.normalizeTitle(newTitle).isEmpty()) return
-        viewModel.add(newTitle)
-        newTitle = ""
+        busy = true
+        scope.launch {
+            failed = !viewModel.add(newTitle)
+            if (!failed) newTitle = ""
+            busy = false
+        }
     }
 
     Scaffold(
@@ -116,7 +124,7 @@ fun TodoScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = newTitle,
+                    value = newTitle, enabled = !busy, isError = failed,
                     onValueChange = { newTitle = it.take(TodoOps.MAX_TITLE_LENGTH) },
                     singleLine = true,
                     label = { Text(stringResource(R.string.todo_add_hint)) },
@@ -127,13 +135,14 @@ fun TodoScreen(
                 )
                 Button(
                     onClick = { submitNew() },
-                    enabled = TodoOps.normalizeTitle(newTitle).isNotEmpty(),
+                    enabled = !busy && TodoOps.normalizeTitle(newTitle).isNotEmpty(),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.todo_add_button))
                 }
             }
 
+            if (failed) Text(stringResource(R.string.todo_failed), modifier = Modifier.padding(horizontal = 16.dp))
             if (todos.isEmpty()) {
                 Text(
                     text = stringResource(R.string.todo_empty),

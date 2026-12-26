@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.lockcanvas.app.data.WallpaperTargets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -42,36 +43,40 @@ object WallpaperLauncher {
         false
     } catch (_: SecurityException) {
         false
-    }
-
-    fun isHomeActive(context: Context): Boolean = try {
-        WallpaperManager.getInstance(context).wallpaperInfo?.component ==
-            ComponentName(context, LockCanvasWallpaperService::class.java)
-    } catch (_: SecurityException) {
+    } catch (_: IllegalStateException) {
+        // The Activity can be recreated between committing the selection and launching.
         false
     }
 
-    fun isLockCanvasActive(context: Context): Boolean = try {
+    /** Read the two slots together. A failed or changing observation is not "unused". */
+    fun targets(context: Context): WallpaperTargets = try {
         val manager = WallpaperManager.getInstance(context)
         val target = ComponentName(context, LockCanvasWallpaperService::class.java)
+        val homeId = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
         val lockId = manager.getWallpaperId(WallpaperManager.FLAG_LOCK)
+        val home: Boolean
+        val separateLock: Boolean
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            isLockSlotActive(
-                lockIsOurs = manager.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.component == target,
-                lockWallpaperId = lockId,
-                homeIsOurs = lockId < 0 &&
-                    manager.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM)?.component == target,
-            )
+            home = manager.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM)?.component == target
+            separateLock = manager.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.component == target
         } else {
-            // On older Android the system binds the actual wallpaper separately
-            // from its preview. This avoids requesting broad package visibility.
-            isLockSlotActive(
-                lockIsOurs = false,
+            // Older Android binds the actual wallpaper separately from its preview.
+            val reported = manager.wallpaperInfo?.component
+            home = if (reported != null) reported == target else _legacyEngines.value > 0
+            separateLock = false
+        }
+        if (homeId != manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM) ||
+            lockId != manager.getWallpaperId(WallpaperManager.FLAG_LOCK)) {
+            WallpaperTargets.Unknown
+        } else {
+            WallpaperTargets(
+                home = home,
+                lock = isLockSlotActive(separateLock, lockId, home),
+                homeWallpaperId = homeId,
                 lockWallpaperId = lockId,
-                homeIsOurs = lockId < 0 && (_legacyEngines.value > 0 || manager.wallpaperInfo?.component == target),
             )
         }
-    } catch (_: SecurityException) {
-        false
+    } catch (_: RuntimeException) {
+        WallpaperTargets.Unknown
     }
 }
