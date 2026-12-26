@@ -86,13 +86,20 @@ internal fun RecordingSettings(
         }
         if (!state.recording && !agreed) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("これから届く通知を、この端末で探せます", style = MaterialTheme.typography.titleLarge)
-                Text("Android の通知アクセスを許可すると、選んでいないアプリの通知や個人的な内容も LockCanvas に届くことがあります。許可後は送信元名を選択候補に使います。")
-                Text("「記録を始める」を押すまで新たな記録は作りません。選んだアプリの名前・ID、時刻、掲載状態、終了理由、照合用IDを端末内に1日または7日間保存します。「あとで」は初回記録から30日間です。")
-                Text("タイトルと本文はアプリごとにオンにした後の新しい通知だけが対象です。認証コードなどが含まれる場合があります。画像は保存しません。")
-                Text("停止や権限の解除で新たな保存は止まります。既存の記録は期限まで残り、ここで消去できます。")
-                Button(onClick = agree) { Text("同意して記録対象の選択へ") }
-                TextButton(onClick = cancel) { Text("今はしない") }
+                var details by remember { mutableStateOf(false) }
+                Text("消した通知をあとから探せます", style = MaterialTheme.typography.titleMedium)
+                Text("通知アクセスを許可すると、対象外のアプリの通知も届きます。記録は選んだアプリだけ。本文の保存は初期設定でオフです。")
+                Text("この端末に1日または7日間保存。「あとで」は最長30日です。", style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = agree, modifier = Modifier.fillMaxWidth()) { Text("同意して記録対象の選択へ") }
+                OutlinedButton(onClick = cancel, modifier = Modifier.fillMaxWidth()) { Text("今はしない") }
+                TextButton(onClick = { details = !details }) {
+                    Text(if (details) "説明を閉じる" else "保存する情報と消し方")
+                }
+                if (details) {
+                    Text("許可後は送信元名を候補に使います。「記録を始める」を押すまで記録しません。開始後はアプリ名・ID、時刻、掲載状態、終了理由、照合用IDを保存します。")
+                    Text("タイトルと本文はアプリごとにオンにした後の新着分のみ。認証コードなどを含む場合があります。画像は保存しません。")
+                    Text("停止や権限解除で新しい記録が止まります。保存済みの記録はここで消去できます。「あとで」も最初の記録から30日で消えます。")
+                }
             }
         }
         if (agreed && !state.access) item {

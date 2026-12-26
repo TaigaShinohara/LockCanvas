@@ -20,6 +20,27 @@ class WallpaperPreviewTest {
         ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を新しく作る").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun fullScreenKeepsMockClockAndNotificationsWhenClosed() {
+        val preset = PresetDesigns.defaultDesign()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(preset.name))
+        ui.onNodeWithText(preset.name).performClick()
+        ui.onNodeWithText("時計 大").performScrollTo().performClick()
+        ui.onNodeWithText("多数").performScrollTo().performClick()
+        val description = "大きい時計、架空の通知4件"
+        val thumbnail = ui.onNodeWithContentDescription(description, substring = true)
+            .fetchSemanticsNode().boundsInRoot.width
+        ui.onNodeWithText("全画面").performClick()
+        val full = ui.onNodeWithContentDescription(description, substring = true)
+            .fetchSemanticsNode().boundsInRoot.width
+        check(full > thumbnail)
+        ui.onNodeWithText("拡大＋").performClick()
+        ui.onNodeWithText("全体").performClick()
+        ui.onNodeWithText("閉じる").performClick()
+        ui.onNodeWithText("時計 大").assertIsSelected()
+        ui.onNodeWithText("多数").assertIsSelected()
+        ui.onNodeWithContentDescription("一覧に戻る").performClick()
+    }
+
     @Test fun clockAndNotificationExamplesAreIndependentAndNeverApplied() {
         val preset = PresetDesigns.defaultDesign()
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(preset.name))
