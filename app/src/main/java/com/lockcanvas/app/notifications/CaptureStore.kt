@@ -122,6 +122,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
             session = null
             epoch.incrementAndGet()
             fault = true
+            LaterMark.update(CaptureState())
             val now = System.currentTimeMillis()
             mutable.value = state.value.copy(
                 failed = true, recording = false,
@@ -179,6 +180,7 @@ class CaptureStore private constructor(private val app: android.app.Application)
             recording = recording, failed = fault, gaps = dao.gaps(),
             startedAt = c.startedAt, days = c.days,
         )
+        LaterMark.update(mutable.value)
         expiry?.cancel(false)
         expiry = all.minOfOrNull { it.expiresAt }?.let {
             worker.schedule({ runTask { reconcile() } }, maxOf(1L, it - now), TimeUnit.MILLISECONDS)

@@ -20,6 +20,9 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.lockcanvas.app.notifications.LaterMark
+import com.lockcanvas.app.notifications.CaptureStore
+import com.lockcanvas.app.ui.guide.historyEnabled
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.data.FeatureSettings
 import com.lockcanvas.app.data.OptionalFeature
@@ -54,6 +57,9 @@ class LockCanvasWallpaperService : WallpaperService() {
 
         private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val keyguard = getSystemService(KeyguardManager::class.java)
+        private var markUntil = 0L
+        private var marked = false
+        private val markPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         private var surfaceMode = WallpaperSurface.LOCK
         private var unlockCheck: Job? = null
         private fun updateSurfaceMode() {
@@ -204,6 +210,14 @@ class LockCanvasWallpaperService : WallpaperService() {
             refreshTimeFormat()
             refreshStickyBatteryState()
             observeActiveDesign()
+            if (historyEnabled && !isPreview && Build.VERSION.SDK_INT >= 34) {
+                engineScope.launch {
+                    LaterMark.changes.collect {
+                        markUntil = it
+                        if (engineVisible) drawFrame(currentAnimationTimeSec())
+                    }
+                }
+            }
             engineScope.launch {
                 featureSettings.enabled.collect {
                     syncTilt()
@@ -218,7 +232,7 @@ class LockCanvasWallpaperService : WallpaperService() {
             val updated = !isPreview &&
                 which and WallpaperManager.FLAG_LOCK == 0 &&
                 which and WallpaperManager.FLAG_SYSTEM != 0
-            if (updated == homeOnly) return
+            // A lock-only engine can become shared without changing homeOnly.
             homeOnly = updated
             updateSurfaceMode()
             if (engineVisible) drawFrame(currentAnimationTimeSec())
@@ -265,6 +279,8 @@ class LockCanvasWallpaperService : WallpaperService() {
             engineVisible = visible
             if (!visible) unlockCheck?.cancel()
             if (visible) {
+                if (historyEnabled && !isPreview && Build.VERSION.SDK_INT >= 34 &&
+                    LaterMark.enabled(applicationContext)) CaptureStore.get(applicationContext).refresh()
                 updateSurfaceMode()
                 markWake()
                 registerReceiversIfNeeded()
@@ -642,7 +658,10 @@ class LockCanvasWallpaperService : WallpaperService() {
             val design = activeDesign
             // A photo still decoding in the background: keep the previous frame rather
             // than flash the design without it. onImagesReady draws again.
-            if (!renderer.imagesReady(design, surfaceWidth, surfaceHeight)) return
+            val showMark = markUntil > 0 && Build.VERSION.SDK_INT >= 34 &&
+                LaterMark.visible(wallpaperFlags, keyguard?.isKeyguardLocked == true, isPreview,
+                    markUntil, System.currentTimeMillis()) && LaterMark.enabled(applicationContext)
+            if (!renderer.imagesReady(design, surfaceWidth, surfaceHeight) && !(marked && !showMark)) return
 
             val canvas = try {
                 holder.lockHardwareCanvas()
@@ -671,6 +690,15 @@ class LockCanvasWallpaperService : WallpaperService() {
                     interaction = currentInteraction(),
                     showMissingImagePlaceholder = false,
                 )
+                marked = showMark
+                if (showMark) {
+                    val x = surfaceWidth * .5f
+                    val y = surfaceHeight * .87f
+                    markPaint.color = 0x99000000.toInt()
+                    canvas.drawCircle(x, y, surfaceWidth * .016f, markPaint)
+                    markPaint.color = android.graphics.Color.WHITE
+                    canvas.drawCircle(x, y, surfaceWidth * .009f, markPaint)
+                }
             } finally {
                 runCatching {
                     holder.unlockCanvasAndPost(canvas)

@@ -5,4 +5,6 @@
     <exclude domain="sharedpref" path="widget_state.xml" />
     <exclude domain="sharedpref" path="environment_cache.xml" />
     <exclude domain="sharedpref" path="optional_features.xml" />
+    <exclude domain="sharedpref" path="later_mark.xml" />
+    <exclude domain="sharedpref" path="quiet_schedule.xml" />
 </full-backup-content>
