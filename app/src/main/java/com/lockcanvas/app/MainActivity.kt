@@ -1,15 +1,26 @@
 package com.lockcanvas.app
 
 import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material3.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import com.lockcanvas.app.ui.guide.*
+import com.lockcanvas.app.ui.history.HistoryScreen
+import com.lockcanvas.app.notifications.CaptureStore
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,17 +47,20 @@ import com.lockcanvas.app.wallpaper.WallpaperLauncher
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val start = StartPage.load(this)
+        if (historyEnabled) CaptureStore.get(this).refresh()
         enableEdgeToEdge()
         setContent {
             LockCanvasTheme {
-                LockCanvasApp()
+                LockCanvasApp(start = start)
             }
         }
     }
 }
 
 @Composable
-fun LockCanvasApp(
+internal fun LockCanvasApp(
+    start: StartPage,
     viewModel: LockCanvasViewModel = viewModel(),
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
@@ -116,114 +130,184 @@ fun LockCanvasApp(
         viewModel.refreshWallpaperStatus()
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.flushDraft() }
     if (!ready || designs.isEmpty()) return
 
-    when (val screen = route) {
-        ScreenRoute.Home, is ScreenRoute.Preview -> HomeScreen(
-            preview = (screen as? ScreenRoute.Preview)?.design,
-            onPreview = viewModel::preview,
-            restorableIds = restorableIds,
-            restoredIds = restoredIds,
-            loadPreviousVersion = viewModel::previousVersion,
-            previousWallpaperId = previousWallpaperId,
-            onUndoWallpaperSwitch = viewModel::undoWallpaperSwitch,
-            onRestore = viewModel::restorePrevious,
-            onBack = viewModel::openHome,
-            onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },
-            homeActive = homeActive,
-            pendingId = pendingId,
-            saving = saving,
-            designs = designs,
-            activeDesignId = activeDesignId,
-            snapshot = liveSnapshot,
-            chargingAnimationEnabled = chargingAnimation,
-            isWallpaperActive = isWallpaperActive,
-            snackbarHostState = snackbarHostState,
-            onCreateNewClick = { viewModel.createNewDesignAndEdit() },
-            onOpenEditor = { design -> viewModel.openEditor(design) },
-            onDuplicateDesign = { id -> viewModel.duplicateSavedDesign(id) },
-            onDeleteDesign = { id -> viewModel.deleteSavedDesign(id) },
-            onExportDesign = { design ->
-                pendingExport = design.id
-                val safeName = design.name.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(40)
-                    .ifBlank { "design" }
-                exportLauncher.launch("$safeName.lockcanvas.json")
-            },
-            onImportDesign = { importLauncher.launch(arrayOf("*/*")) },
-            onOpenSettingsInfo = { viewModel.openSettingsInfo() },
-        )
+    var tab by rememberSaveable { mutableStateOf(if (route == ScreenRoute.Editor) StartPage.Wallpaper else start) }
+    var origin by rememberSaveable { mutableStateOf<StartPage?>(null) }
+    var todoFromSettings by rememberSaveable { mutableStateOf(false) }
+    val pages = rememberSaveableStateHolder()
+    val top = route == ScreenRoute.Home
+    fun select(page: StartPage) {
+        if (page != tab) {
+            origin = if (page == start) null else start
+            tab = page
+        }
+    }
+    fun back() {
+        val previous = origin
+        if (previous == null) (context as Activity).finish()
+        else { tab = previous; origin = null }
+    }
+    BackHandler(enabled = top && origin != null) { back() }
+    val screens: @Composable () -> Unit = {
+        when (val screen = route) {
+            ScreenRoute.Home, is ScreenRoute.Preview -> HomeScreen(
+                pendingDraft = editorState.design.takeIf { editorState.hasUnsavedChanges },
+                onResumeDraft = viewModel::resumeDraft,
+                onDiscardDraft = viewModel::discardEditor,
+                onSaveDraft = viewModel::saveDraftCopy,
+                preview = (screen as? ScreenRoute.Preview)?.design,
+                onPreview = viewModel::preview,
+                restorableIds = restorableIds,
+                restoredIds = restoredIds,
+                loadPreviousVersion = viewModel::previousVersion,
+                previousWallpaperId = previousWallpaperId,
+                onUndoWallpaperSwitch = viewModel::undoWallpaperSwitch,
+                onRestore = viewModel::restorePrevious,
+                onBack = viewModel::openHome,
+                onUse = { viewModel.applyPreview(it, launchWallpaperPicker) },
+                homeActive = homeActive,
+                pendingId = pendingId,
+                saving = saving,
+                designs = designs,
+                activeDesignId = activeDesignId,
+                snapshot = liveSnapshot,
+                chargingAnimationEnabled = chargingAnimation,
+                isWallpaperActive = isWallpaperActive,
+                snackbarHostState = snackbarHostState,
+                onCreateNewClick = { viewModel.createNewDesignAndEdit() },
+                onOpenEditor = { design -> viewModel.openEditor(design) },
+                onDuplicateDesign = { id -> viewModel.duplicateSavedDesign(id) },
+                onDeleteDesign = { id -> viewModel.deleteSavedDesign(id) },
+                onExportDesign = { design ->
+                    pendingExport = design.id
+                    val safeName = design.name.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(40)
+                        .ifBlank { "design" }
+                    exportLauncher.launch("$safeName.lockcanvas.json")
+                },
+                onImportDesign = { importLauncher.launch(arrayOf("*/*")) },
+                onOpenSettingsInfo = { viewModel.openSettingsInfo() },
+            )
 
-        ScreenRoute.Editor -> EditorScreen(
-            state = editorState,
-            chargingAnimationEnabled = chargingAnimation,
-            liveSnapshot = liveSnapshot,
-            snackbarHostState = snackbarHostState,
-            onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker) },
-            saving = saving,
-            homeActive = homeActive,
-            lockActive = isWallpaperActive,
-            savedDesign = designs.firstOrNull { it.id == editorState.design.id },
-            affectsActiveWallpaper = editorState.design.id == activeDesignId,
-            saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
-                editorState.design.id == activeDesignId,
-            onBack = viewModel::leaveEditor,
-            onSave = { viewModel.saveCurrentDesign() },
-            onRenameDesign = { name -> viewModel.renameDesign(name) },
-            onUndo = { viewModel.undo() },
-            onRedo = { viewModel.redo() },
-            onToggleSafeAreaGuides = { viewModel.toggleSafeAreaGuides() },
-            onSelectElement = { id -> viewModel.selectElement(id) },
-            onSelectToolTab = { tab -> viewModel.selectToolTab(tab) },
-            onBeginGesture = { viewModel.beginGestureTransform() },
-            onTransformGesture = { id, dx, dy, zoom, rot ->
-                viewModel.transformElementGesture(id, dx, dy, zoom, rot)
-            },
-            onEndGesture = { viewModel.endGestureTransform() },
-            onAddText = viewModel::addTextElement,
-            onInspect = viewModel::inspectElement,
-            onAddDynamicClock = { viewModel.addDynamicClockElement() },
-            onAddBatteryBadge = { viewModel.addBatteryBadgeElement() },
-            onAddBatteryGauge = { style -> viewModel.addBatteryGaugeElement(style) },
-            onAddShape = { shapeType -> viewModel.addShapeElement(shapeType) },
-            onAddAnalogClock = { viewModel.addAnalogClockElement() },
-            onAddProgressRing = { viewModel.addProgressRingElement() },
-            onUpdateDesign = { recordHistory, transform -> viewModel.updateDesign(recordHistory, transform) },
-            onImportImage = { uri, replaceId, asBackground ->
-                viewModel.importImageFromUri(uri, replaceId, asBackground)
-            },
-            onUseAsBackground = viewModel::useImageAsBackground,
-            onAddInfoText = viewModel::addInfoTextElement,
-            optionalFeatures = optionalFeatures,
-            onUpdateElement = { id, recordHistory, transform ->
-                viewModel.updateSelectedElement(id, recordHistory, transform)
-            },
-            onFinishInspectorEdit = viewModel::finishInspectorEdit,
-            onDuplicateElement = { id -> viewModel.duplicateElement(id) },
-            onDeleteElement = { id -> viewModel.deleteElement(id) },
-            onToggleVisibility = { id -> viewModel.toggleElementVisibility(id) },
-            onBringForward = { id -> viewModel.bringForward(id) },
-            onSendBackward = { id -> viewModel.sendBackward(id) },
-            onUpdateBackground = { primary, secondary, gradient, anim ->
-                viewModel.updateBackground(primary, secondary, gradient, anim)
-            },
-            onAddRule = { rule -> viewModel.addRule(rule) },
-            onToggleRule = { id -> viewModel.toggleRule(id) },
-            onDeleteRule = { id -> viewModel.deleteRule(id) },
-            onSetSimulatorEnabled = { enabled -> viewModel.setSimulatorEnabled(enabled) },
-            onUpdateSimulatorValues = { battery, charging, hour ->
-                viewModel.updateSimulatorValues(battery, charging, hour)
-            },
-        )
+            ScreenRoute.Editor -> EditorScreen(
+                state = editorState,
+                chargingAnimationEnabled = chargingAnimation,
+                liveSnapshot = liveSnapshot,
+                snackbarHostState = snackbarHostState,
+                onApplyWallpaperClick = { viewModel.saveCurrentDesign(launchWallpaperPicker) },
+                saving = saving,
+                homeActive = homeActive,
+                lockActive = isWallpaperActive,
+                savedDesign = designs.firstOrNull { it.id == editorState.design.id },
+                affectsActiveWallpaper = editorState.design.id == activeDesignId,
+                saveAsCopy = (homeActive || isWallpaperActive) && editorState.hasUnsavedChanges &&
+                    editorState.design.id == activeDesignId,
+                onBack = viewModel::leaveEditor,
+                onDiscard = viewModel::discardEditor,
+                onSave = { viewModel.saveCurrentDesign() },
+                onRenameDesign = { name -> viewModel.renameDesign(name) },
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
+                onToggleSafeAreaGuides = { viewModel.toggleSafeAreaGuides() },
+                onSelectElement = { id -> viewModel.selectElement(id) },
+                onSelectToolTab = { tab -> viewModel.selectToolTab(tab) },
+                onBeginGesture = { viewModel.beginGestureTransform() },
+                onTransformGesture = { id, dx, dy, zoom, rot ->
+                    viewModel.transformElementGesture(id, dx, dy, zoom, rot)
+                },
+                onEndGesture = { viewModel.endGestureTransform() },
+                onAddText = viewModel::addTextElement,
+                onInspect = viewModel::inspectElement,
+                onAddDynamicClock = { viewModel.addDynamicClockElement() },
+                onAddBatteryBadge = { viewModel.addBatteryBadgeElement() },
+                onAddBatteryGauge = { style -> viewModel.addBatteryGaugeElement(style) },
+                onAddShape = { shapeType -> viewModel.addShapeElement(shapeType) },
+                onAddAnalogClock = { viewModel.addAnalogClockElement() },
+                onAddProgressRing = { viewModel.addProgressRingElement() },
+                onUpdateDesign = { recordHistory, transform -> viewModel.updateDesign(recordHistory, transform) },
+                onImportImage = { uri, replaceId, asBackground ->
+                    viewModel.importImageFromUri(uri, replaceId, asBackground)
+                },
+                onUseAsBackground = viewModel::useImageAsBackground,
+                onAddInfoText = viewModel::addInfoTextElement,
+                optionalFeatures = optionalFeatures,
+                onUpdateElement = { id, recordHistory, transform ->
+                    viewModel.updateSelectedElement(id, recordHistory, transform)
+                },
+                onFinishInspectorEdit = viewModel::finishInspectorEdit,
+                onDuplicateElement = { id -> viewModel.duplicateElement(id) },
+                onDeleteElement = { id -> viewModel.deleteElement(id) },
+                onToggleVisibility = { id -> viewModel.toggleElementVisibility(id) },
+                onBringForward = { id -> viewModel.bringForward(id) },
+                onSendBackward = { id -> viewModel.sendBackward(id) },
+                onUpdateBackground = { primary, secondary, gradient, anim ->
+                    viewModel.updateBackground(primary, secondary, gradient, anim)
+                },
+                onAddRule = { rule -> viewModel.addRule(rule) },
+                onToggleRule = { id -> viewModel.toggleRule(id) },
+                onDeleteRule = { id -> viewModel.deleteRule(id) },
+                onSetSimulatorEnabled = { enabled -> viewModel.setSimulatorEnabled(enabled) },
+                onUpdateSimulatorValues = { battery, charging, hour ->
+                    viewModel.updateSimulatorValues(battery, charging, hour)
+                },
+            )
 
-        ScreenRoute.SettingsInfo -> SettingsInfoScreen(
-            snackbarHostState = snackbarHostState,
-            onBack = { viewModel.openHome() },
-            onResetToPresets = { viewModel.resetToPresets() },
-            optionalFeatures = optionalFeatures,
-            onSetOptionalFeature = viewModel::setOptionalFeature,
-            onOpenTodo = viewModel::openTodo,
-        )
+            ScreenRoute.SettingsInfo -> SettingsInfoScreen(
+                snackbarHostState = snackbarHostState,
+                onBack = { viewModel.openHome() },
+                onResetToPresets = { viewModel.resetToPresets() },
+                optionalFeatures = optionalFeatures,
+                onSetOptionalFeature = viewModel::setOptionalFeature,
+                onOpenTodo = { todoFromSettings = true; viewModel.openTodo() },
+                onHistorySettings = {
+                    context.startActivity(Intent(context, HistoryActivity::class.java).putExtra("settings", true))
+                },
+            )
 
-        ScreenRoute.Todo -> TodoScreen(onBack = { viewModel.openSettingsInfo() })
+            ScreenRoute.Todo -> TodoScreen(onBack = {
+                if (todoFromSettings) viewModel.openSettingsInfo() else viewModel.openHome()
+            })
+        }
+    }
+    Surface(Modifier.fillMaxSize()) {
+        Column {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    top && tab == StartPage.Guide -> pages.SaveableStateProvider("guide") {
+                        GuideScreen(
+                            snapshot = liveSnapshot,
+                            onSettings = viewModel::openSettingsInfo,
+                            onHistory = { select(StartPage.History) },
+                            onTodo = { todoFromSettings = false; viewModel.openTodo() },
+                            onGallery = { select(StartPage.Wallpaper) },
+                            onPreview = { design ->
+                                val chosen = designs.firstOrNull { it.id == design.id }
+                                if (chosen == null) select(StartPage.Wallpaper) else viewModel.preview(chosen)
+                            },
+                        )
+                    }
+                    top && tab == StartPage.History -> HistoryScreen(onBack = { back() })
+                    else -> pages.SaveableStateProvider("wall") { screens() }
+                }
+            }
+            if (top) NavigationBar {
+                StartPage.available.forEach { page ->
+                    NavigationBarItem(
+                        selected = tab == page,
+                        onClick = { select(page) },
+                        icon = {
+                            val image = when (page) {
+                                StartPage.Guide -> Icons.Outlined.Tune
+                                StartPage.History -> Icons.Outlined.Notifications
+                                StartPage.Wallpaper -> Icons.Outlined.Wallpaper
+                            }
+                            Icon(image, null)
+                        },
+                        label = { Text(page.label) },
+                    )
+                }
+            }
+        }
     }
 }

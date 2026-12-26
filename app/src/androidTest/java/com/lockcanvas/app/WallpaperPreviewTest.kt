@@ -5,12 +5,38 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.lockcanvas.app.model.PresetDesigns
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
 class WallpaperPreviewTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun openWallpaperTab() {
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("壁紙").performClick()
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を新しく作る").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun clockAndNotificationExamplesAreIndependentAndNeverApplied() {
+        val preset = PresetDesigns.defaultDesign()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(preset.name))
+        ui.onNodeWithText(preset.name).performClick()
+        for ((clock, description) in listOf("時計 大" to "大きい", "時計 小" to "小さい")) {
+            ui.onNodeWithText(clock).performScrollTo().performClick().assertIsSelected()
+            for ((notifications, count) in listOf("多数" to 4, "通知なし" to 0, "1件" to 1)) {
+                ui.onNodeWithText(notifications).performScrollTo().performClick().assertIsSelected()
+                ui.onNodeWithContentDescription("${description}時計、架空の通知${count}件", substring = true)
+                    .assertIsDisplayed()
+            }
+        }
+        ui.onNodeWithText("ホーム").performScrollTo().performClick()
+        ui.onNodeWithText("多数").assertDoesNotExist()
+        ui.onNodeWithContentDescription("ホーム画面の例").assertIsDisplayed()
+        ui.onNodeWithContentDescription("一覧に戻る").performClick()
+    }
 
     // Capture the composed display after a frame has been presented. Compose's
     // captureToImage has a fixed PixelCopy deadline on a busy emulator.
@@ -33,7 +59,6 @@ class WallpaperPreviewTest {
     }
 
     @Test fun longCaptionAndEmojiUndoTogether() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を新しく作る").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("壁紙を新しく作る").performClick()
         val longText = "朝の光に包まれて🌸 今日も自分のペースで一歩ずつ歩いていこう。"
         for ((index, text) in listOf(longText, "星🌟と月🌙", "明日も晴れ☀️").withIndex()) {
@@ -59,7 +84,10 @@ class WallpaperPreviewTest {
         saveScreen(File(ui.activity.cacheDir, "long.png"))
         ui.onNodeWithText("上に寄せる").performClick().assertIsSelected()
         ui.onNodeWithText("ロック").performClick()
-        ui.onNodeWithText("広く使う").performClick().assertIsSelected()
+        ui.onNodeWithText("時計 大").performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithText("多数").performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("大きい時計、架空の通知4件", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("広く使う").performScrollTo().performClick().assertIsSelected()
         ui.onNodeWithText("ホーム").performClick()
         ui.onNodeWithText("上に寄せる").assertIsSelected()
         ui.onNodeWithText("背景のみ").performClick().assertIsSelected()
@@ -67,7 +95,21 @@ class WallpaperPreviewTest {
         ui.onNodeWithText("上に寄せる").assertIsSelected()
         ui.onNodeWithText("編集に戻る").performClick()
         ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("下書きを残して戻る").performClick()
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を新しく作る").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("壁紙を新しく作る").performClick()
+        ui.onNodeWithText("保存して進む").assertExists()
+        ui.onNodeWithText("破棄して進む").assertExists()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithText("壁紙を新しく作る").performClick()
+        ui.onNodeWithText("続きに戻る").performClick()
+        ui.onNodeWithText("文字").performClick()
+        ui.onNodeWithText("「朝の光", substring = true).performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains(longText)
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("破棄").performClick()
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を選ぶ").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("壁紙を選ぶ").assertIsDisplayed()
     }
 

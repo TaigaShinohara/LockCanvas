@@ -1,0 +1,230 @@
+package com.lockcanvas.app.ui.guide
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.lockcanvas.app.engine.CanvasSceneRenderer
+import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.DynamicDataSnapshot
+import com.lockcanvas.app.model.ShowcasePresets
+
+private enum class Guide(val title: String, val icon: ImageVector) {
+    Sound("音や振動を減らす", Icons.Outlined.NotificationsOff),
+    First("一通目から静かにする", Icons.Outlined.VolumeOff),
+    Burst("連続するときだけ抑える", Icons.Outlined.NotificationsPaused),
+    Modes("時間帯で切り替える", Icons.Outlined.Bedtime),
+    Display("時計や通知を見やすくする", Icons.Outlined.LockClock),
+    Shortcuts("よく使う操作を置く", Icons.Outlined.Bolt),
+    Light("ライト", Icons.Outlined.FlashlightOn),
+    Camera("カメラ", Icons.Outlined.PhotoCamera),
+    Pay("支払い", Icons.Outlined.Wallet),
+    Write("ToDoを追加", Icons.Outlined.Edit),
+    Search("通知を探す", Icons.Outlined.Search),
+    Past("消した通知を探す", Icons.Outlined.History);
+
+    val parent get() = when (this) {
+        First, Burst, Modes -> Sound
+        Light, Camera, Pay, Write, Search -> Shortcuts
+        else -> null
+    }
+}
+
+@Composable
+private fun Choice(title: String, icon: ImageVector, click: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) },
+        modifier = Modifier.clickable(role = Role.Button, onClick = click).heightIn(min = 56.dp),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GuideScreen(
+    snapshot: DynamicDataSnapshot,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    onTodo: () -> Unit,
+    onGallery: () -> Unit,
+    onPreview: (CanvasDesign) -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("navigation", Context.MODE_PRIVATE) }
+    var pending by remember { mutableStateOf(Guide.entries.find { it.name == prefs.getString("pending", null) }) }
+    var page by rememberSaveable { mutableStateOf<Guide?>(null) }
+    val current = page
+    fun close() { page = page?.parent }
+    fun track(value: Guide?) {
+        pending = value
+        prefs.edit().putString("pending", value?.name).apply()
+    }
+    BackHandler(current != null) { close() }
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                title = { Text(current?.title ?: "整える", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    if (current != null) IconButton(onClick = { close() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "戻る")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "設定") }
+                },
+            )
+        }
+    ) { padding ->
+        val scroll = rememberScrollState()
+        key(current) {
+            Column(
+                Modifier.fillMaxSize().padding(padding)
+                    .verticalScroll(if (current == null) scroll else rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (current == null) {
+                    pending?.let {
+                        Text("設定の続き", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ page = it }, Modifier.weight(1f)) { Text(it.title) }
+                            TextButton({ track(null) }) { Text("取り消す") }
+                        }
+                    }
+                    Column(Modifier.clip(MaterialTheme.shapes.large)) {
+                        listOf(Guide.Sound, Guide.Past, Guide.Display, Guide.Shortcuts).forEach { entry ->
+                            Choice(entry.title, entry.icon) {
+                                if (entry == Guide.Past && historyEnabled) onHistory() else page = entry
+                            }
+                        }
+                        Choice("ToDo", Icons.Outlined.CheckCircleOutline, onTodo)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("壁紙を選ぶ", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = onGallery) { Text("すべて見る") }
+                    }
+                    Templates(snapshot, onPreview)
+                } else if (current == Guide.Sound || current == Guide.Shortcuts) {
+                    Column(Modifier.clip(MaterialTheme.shapes.large)) {
+                        Guide.entries.filter { it.parent == current && (historyEnabled || it != Guide.Search) }.forEach { entry ->
+                            Choice(entry.title, entry.icon) { page = entry }
+                        }
+                    }
+                    if (current == Guide.Shortcuts) {
+                        Text("同じ操作をいくつも置くと通知欄が狭くなります。まずは今あるボタンを確認しましょう。")
+                    }
+                } else {
+                    Instructions(current, pending == current, { track(current) }, {
+                        track(null)
+                        page = null
+                    }, onHistory, onSettings, onGallery)
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Instructions(
+    page: Guide, pending: Boolean, start: () -> Unit, finish: () -> Unit,
+    history: () -> Unit, settings: () -> Unit, gallery: () -> Unit,
+) {
+    val context = LocalContext.current
+    var fallback by rememberSaveable { mutableStateOf(false) }
+    val directions = when (page) {
+        Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。音を戻すには同じ場所で「デフォルト」を選びます。"
+        Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。戻すときはオフにします。"
+        Guide.Modes -> "設定で「モード」または「サイレント モード」を開き、曜日と時間帯、着信やアラームの例外を選びます。解除するには、そのスケジュールをオフにします。"
+        Guide.Display -> "Pixel ではホームの空白を長押しし「壁紙とスタイル」→「ロック画面」から時計を小さくしたり、通知をコンパクトにできます。戻すときも同じ場所を使います。"
+        Guide.Past -> "端末の設定で「通知履歴」を探してください。Pixel では、あらかじめ有効にした後の直近24時間の消去通知を確認できます。"
+        Guide.Camera, Guide.Light, Guide.Pay -> "Pixel では「壁紙とスタイル」→「ロック画面」→「ショートカット」で左右のボタンを選べます。戻すには同じ場所で以前の機能を選びます。"
+        Guide.Write, Guide.Search -> "画面上部から2回下にスワイプし、クイック設定の編集から「" +
+            (if (page == Guide.Search) "通知を探す" else context.getString(com.lockcanvas.app.R.string.tile_todo_label)) +
+            "」を追加します。外す場合も同じ編集画面を使います。ロック中は解除が必要です。"
+        else -> return
+    }
+    Text(directions, style = MaterialTheme.typography.bodyLarge)
+    val effect = when (page) {
+        Guide.First -> "同じ種類すべてに影響します。広告と配達が同じ種類なら配信元の設定も確認してください。通知自体をオフにすると、履歴にも残らない場合があります。"
+        Guide.Display -> "コンパクト表示では詳細を見る操作が増えます。サイレント通知を隠すと、静かに残したい通知も見えなくなります。"
+        Guide.Pay -> "標準の候補は端末によって異なります。別の決済アプリを使う場合は、クイック操作の設定から選べます。"
+        Guide.Search -> "消した通知を探すには、事前に記録を始める必要があります。"
+        else -> null
+    }
+    if (effect != null) Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Text(effect, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+    if (page !in listOf(Guide.Write, Guide.Search)) {
+        Button(onClick = {
+            start()
+            fallback = !openSettings(context, page)
+        }) { Text("端末の設定を開く") }
+        if (fallback) Text("該当画面を直接開けません。端末の設定で上の項目を探してください。")
+    }
+    when (page) {
+        Guide.Display -> OutlinedButton(gallery) { Text("壁紙で重なりを確認する") }
+        Guide.First -> if (historyEnabled) OutlinedButton(history) { Text("記録した通知から設定する") }
+        Guide.Search -> OutlinedButton(history) { Text("通知を開く") }
+        Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> OutlinedButton(settings) { Text("クイック操作を設定する") }
+        else -> Unit
+    }
+    if (pending) {
+        Text("変更が反映されたか端末で確認してください。")
+        TextButton(finish) { Text("確認を終える") }
+    }
+}
+
+private fun openSettings(context: Context, guide: Guide): Boolean {
+    val destinations = when (guide) {
+        Guide.Modes -> listOf("android.settings.ZEN_MODE_SETTINGS")
+        Guide.First -> listOf("android.settings.ALL_APPS_NOTIFICATION_SETTINGS", "android.settings.NOTIFICATION_SETTINGS")
+        Guide.Display, Guide.Light, Guide.Camera, Guide.Pay -> listOf("android.settings.WALLPAPER_SETTINGS")
+        Guide.Past -> listOf("android.settings.NOTIFICATION_HISTORY", "android.settings.NOTIFICATION_SETTINGS")
+        else -> listOf("android.settings.NOTIFICATION_SETTINGS")
+    }
+    return destinations.any { action -> runCatching { context.startActivity(Intent(action)) }.isSuccess }
+}
+
+@Composable
+private fun Templates(snapshot: DynamicDataSnapshot, onPreview: (CanvasDesign) -> Unit) {
+    val context = LocalContext.current
+    val renderer = remember { CanvasSceneRenderer(context.applicationContext) }
+    DisposableEffect(renderer) { onDispose { renderer.clearImageCache() } }
+    val designs = remember { listOf(ShowcasePresets.livingSky(), ShowcasePresets.liquidBattery(), ShowcasePresets.petalLetter()) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (design in designs) {
+            Column(Modifier.weight(1f).clickable(role = Role.Button) { onPreview(design) }) {
+                Canvas(Modifier.fillMaxWidth().aspectRatio(0.56f).clip(MaterialTheme.shapes.medium)) {
+                    renderer.drawScene(drawContext.canvas.nativeCanvas, size.width.toInt(), size.height.toInt(), design, snapshot, 1.4f)
+                }
+                Text(design.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}

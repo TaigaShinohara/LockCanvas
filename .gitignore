@@ -13,3 +13,7 @@ local.properties
 *.jks
 *.keystore
 /baselineprofile/build
+/fixture/build
+
+.local/
+key.properties

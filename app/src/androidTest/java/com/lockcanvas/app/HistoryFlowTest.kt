@@ -1,0 +1,99 @@
+package com.lockcanvas.app
+
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.view.WindowManager
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lockcanvas.app.notifications.CaptureStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** Dedicated emulator only. Install the delivery fixture with notifications allowed,
+ * then grant listener access to the isolated uiTest package before running this test. */
+class HistoryFlowTest {
+    @get:Rule val ui = createAndroidComposeRule<HistoryActivity>()
+    private val fixture = "com.lockcanvas.fixture"
+    private val store get() = CaptureStore.get(InstrumentationRegistry.getInstrumentation().targetContext)
+
+    private fun send(kind: String, id: Int) {
+        val shell = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val fd = shell.executeShellCommand(
+            "am broadcast --include-stopped-packages -n $fixture/com.lockcanvas.fixture.Sender " +
+                "--es kind $kind --ei id $id --ez quiet true"
+        )
+        ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use {
+            check(it.readText().contains("Broadcast completed"))
+        }
+    }
+
+    private fun show(text: String, partial: Boolean = false): SemanticsNodeInteraction {
+        val matcher = hasText(text, substring = partial)
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
+        return ui.onNode(matcher)
+    }
+
+    @Test fun findRemovedDeliveryByItsHeldTitleThenDeleteIt() {
+        assumeTrue(BuildConfig.BUILD_TYPE == "uiTest" && ui.activity.packageName == "com.lockcanvas.app.uitest")
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish") || Build.MODEL.contains("sdk_gphone"))
+        ui.waitUntil(15_000) { fixture in store.state.value.candidates }
+        assumeTrue("Enable listener access on the isolated emulator", store.state.value.access)
+        ui.waitUntil(20_000) { store.state.value.connected }
+        val initial = store.state.value
+        check(!initial.recording && initial.allRows.isEmpty() && initial.targets.keys.all { it == fixture }) {
+            "Use an isolated test instance without existing records or unrelated targets"
+        }
+        ui.runOnIdle {
+            assertTrue(ui.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+        val id = 824301
+        try {
+            ui.onNodeWithText("記録の設定").performClick()
+            show("同意して記録対象の選択へ").performClick()
+            if (fixture !in initial.targets) show("模擬配送").performClick()
+            if (initial.targets[fixture] != true) show("タイトルと本文も保存").performClick()
+            assertTrue(store.state.value.rows.isEmpty())
+            show("記録を始める").assertIsEnabled().performClick()
+            ui.waitUntil(10_000) { store.state.value.recording }
+            assertEquals(mapOf(fixture to true), store.state.value.targets)
+
+            send("delivery", id)
+            ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.title == "本日配達予定" }
+            show("あとで（", partial = true).performClick()
+            ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.heldTitle == "本日配達予定" }
+            send("update", id)
+            ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.title == "配達完了" }
+            send("remove", id)
+            ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.reason != null }
+
+            show("あとで").performClick()
+            ui.onNode(hasSetTextAction()).performTextInput("該当なし")
+            show("この条件の記録はありません").assertIsDisplayed()
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasSetTextAction())
+            ui.onNode(hasSetTextAction()).performTextReplacement("予定")
+            show("配達完了").performClick()
+            ui.onNodeWithText("本日配達予定").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("配達完了").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("この記録を消去").performScrollTo().performClick()
+            ui.onNodeWithText("キャンセル").performClick()
+            assertTrue(store.state.value.rows.single().held)
+            ui.onNodeWithText("この記録を消去").performScrollTo().performClick()
+            ui.onNodeWithText("消去して続ける").performClick()
+            ui.waitUntil(10_000) { store.state.value.allRows.isEmpty() }
+            show("この条件の記録はありません").assertIsDisplayed()
+        } finally {
+            send("remove", id)
+            store.stop()
+            ui.waitUntil(10_000) { !store.state.value.recording }
+            store.state.value.rows.filter { it.packageName == fixture && it.body == "サンプル $id" }
+                .forEach { store.delete(it.id) }
+            ui.waitUntil(10_000) { store.state.value.allRows.isEmpty() }
+            store.configure(initial.targets, initial.days)
+            ui.waitUntil(10_000) { store.state.value.targets == initial.targets }
+        }
+    }
+}

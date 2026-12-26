@@ -57,7 +57,7 @@
     <string name="quick_settings_switch">クイック操作の通知を表示</string>
     <string name="quick_settings_switch_desc">初期状態はオフです。オンにすると常駐通知を出し、通知の許可を求めます</string>
     <string name="quick_settings_todo_lock">ロック画面にToDoの内容を表示</string>
-    <string name="quick_settings_todo_lock_desc">オフのときは、ロック中は未完了の件数だけを表示し、チェックボタンはロック解除後に使えます。スマホ側の「ロック画面の通知」設定でさらに非表示にもできます</string>
+    <string name="quick_settings_todo_lock_desc">オフのときは件数だけを通知します。タップしてロックを解除すると、一覧で完了できます。</string>
     <string name="quick_settings_manage_todo">ToDoを管理</string>
     <string name="quick_settings_payment_app">支払いアプリ</string>
     <string name="quick_settings_payment_unset">未設定（支払いボタンは表示されません）</string>

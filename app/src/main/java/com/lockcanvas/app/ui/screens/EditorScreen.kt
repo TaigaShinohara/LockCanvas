@@ -185,6 +185,7 @@ fun EditorScreen(
     snackbarHostState: SnackbarHostState,
     onApplyWallpaperClick: () -> Unit,
     onBack: () -> Unit,
+    onDiscard: () -> Unit,
     onSave: () -> Unit,
     saving: Boolean,
     homeActive: Boolean,
@@ -351,6 +352,7 @@ fun EditorScreen(
         pendingImageAsBackground = true
         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
+    val example = rememberLockExample()
     var mode by rememberSaveable { mutableStateOf(WallpaperSurface.LOCK) }
     var textDialogOpen by rememberSaveable { mutableStateOf(false) }
     var editedTextId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -511,6 +513,7 @@ fun EditorScreen(
                     interactionProvider = interactionProvider,
                     liveSeconds = !state.simulatorEnabled,
                     previewMode = previewMode,
+                    example = example,
                     surface = if (previewMode) mode else WallpaperSurface.ORIGINAL,
                     onInspect = onInspect,
                     onPreviewTouch = addPreviewTouch,
@@ -550,6 +553,7 @@ fun EditorScreen(
             if (state.activeTab == null) {
                 if (previewMode) {
                     SurfacePicker(mode) { mode = it }
+                    if (mode == WallpaperSurface.LOCK) LockExamplePicker(example)
                     if (mode != WallpaperSurface.ORIGINAL) {
                         PlacementPicker(mode, state.design) { change -> onUpdateDesign(true, change) }
                     }
@@ -557,8 +561,7 @@ fun EditorScreen(
                 val hint = when {
                     previewMode && mode == WallpaperSurface.LOCK && state.design.roomyLockContent &&
                         !state.design.hideOnLockScreen -> "大きな時計や通知と重なる場合は「標準」を選べます"
-                    previewMode && mode == WallpaperSurface.LOCK && PixelLockLayout.enabled ->
-                        "時計・通知・指紋認証・曲名検索の位置は一例です"
+                    previewMode && mode == WallpaperSurface.LOCK -> "時計と通知の例は壁紙に保存されません"
                     previewMode -> "時計・通知・アイコンの位置は一例です"
                     state.design.elements.isEmpty() -> "写真や文字を追加してみましょう"
                     state.selectedElement != null -> "指で移動・タップで編集・2本指で拡大縮小"
@@ -601,6 +604,7 @@ fun EditorScreen(
                         )
                     }
                 }
+                if (previewMode) PhotoAdjustments(state.design, onUpdateDesign, onFinishInspectorEdit)
             }
 
             // Expandable Tool Panel above Dock (Progressive Disclosure)
@@ -838,7 +842,7 @@ fun EditorScreen(
         PreviewZoom(
             { zoomOpen = false },
             focus = if (previewMode) null else state.selectedElement as? TextElement,
-            modifier = if (previewMode) Modifier.surfaceExample(mode, effectiveSnapshot.timeText) else Modifier,
+            modifier = if (previewMode) Modifier.surfaceExample(mode, effectiveSnapshot.timeText, example) else Modifier,
         ) {
             drawComparisonDesign(
                 renderer, state.design, effectiveSnapshot, if (previewMode) null else state.selectedElementId,
@@ -965,7 +969,14 @@ fun EditorScreen(
         AlertDialog(
             onDismissRequest = { showUnsavedDialog = false },
             title = { Text("変更を保存しますか？") },
-            text = { Text("保存していない編集内容があります。") },
+            text = {
+                Column {
+                    Text("下書きのまま残すと次回起動時に再開できます。")
+                    TextButton(onClick = { showUnsavedDialog = false; onBack() }) {
+                        Text("下書きを残して戻る")
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -981,7 +992,7 @@ fun EditorScreen(
                     TextButton(
                         onClick = {
                             showUnsavedDialog = false
-                            onBack()
+                            onDiscard()
                         },
                     ) {
                         Text("破棄", color = MaterialTheme.colorScheme.error)
@@ -1015,6 +1026,7 @@ private fun InteractiveCanvasStage(
     liveSeconds: Boolean,
     previewMode: Boolean,
     surface: WallpaperSurface,
+    example: LockExample,
     onPreviewTouch: (Float, Float, String?) -> Unit,
     showChargingAnimation: Boolean,
     renderer: CanvasSceneRenderer,
@@ -1042,7 +1054,7 @@ private fun InteractiveCanvasStage(
             Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .surfaceExample(surface, snapshot.timeText)
+                .surfaceExample(surface, snapshot.timeText, example)
                 .onSizeChanged { stageSize = it }
                 .pointerInput(renderer) {
                     awaitEachGesture {
@@ -1951,6 +1963,37 @@ private fun ElementInspectorPanel(
 }
 
 @Composable
+private fun PhotoAdjustments(
+    design: CanvasDesign,
+    update: (Boolean, (CanvasDesign) -> CanvasDesign) -> Unit,
+    finish: () -> Unit,
+) {
+    val photo = design.elements.firstOrNull { it.isFullBackground() } as? ImageElement ?: return
+    fun change(record: Boolean, edit: (ImageElement) -> ImageElement) {
+        update(record) { current ->
+            current.copy(elements = current.elements.map {
+                if (it is ImageElement && it.id == photo.id) edit(it) else it
+            })
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Text("写真の構図", style = MaterialTheme.typography.titleSmall)
+        Text("写真が枠からはみ出す方向に動かせます。動かないときは拡大してください。", style = MaterialTheme.typography.bodySmall)
+        LabeledSlider("写真の拡大", "${(photo.cropZoom * 100).roundToInt()}%", photo.cropZoom, 1f..3f,
+            { value -> change(false) { it.copy(cropZoom = value) } }, finish)
+        LabeledSlider("左右の位置", "${(photo.cropX * 100).roundToInt()}%", photo.cropX, 0f..1f,
+            { value -> change(false) { it.copy(cropX = value) } }, finish)
+        LabeledSlider("上下の位置", "${(photo.cropY * 100).roundToInt()}%", photo.cropY, 0f..1f,
+            { value -> change(false) { it.copy(cropY = value) } }, finish)
+        LabeledSlider("時計の下の陰影", "${(photo.topShade * 100).roundToInt()}%", photo.topShade, 0f..0.9f,
+            { value -> change(false) { it.copy(topShade = value) } }, finish)
+        TextButton(onClick = { change(true) { it.copy(cropZoom = 1f, cropX = .5f, cropY = .5f, topShade = 0f) } }) {
+            Text("写真の位置と陰影をリセット")
+        }
+    }
+}
+
+@Composable
 private fun BackgroundAnimationPanel(
     onDelete: (String) -> Unit,
     onPickBackground: () -> Unit,
@@ -1967,6 +2010,7 @@ private fun BackgroundAnimationPanel(
         Text(if (design.elements.any { it.isFullBackground() }) "背景の写真を変更" else "写真を背景にする")
     }
     design.elements.firstOrNull { it.isFullBackground() }?.let { photo ->
+        PhotoAdjustments(design, onUpdateDesign, onFinishEdit)
         TextButton(onClick = { onDelete(photo.id) }, modifier = Modifier.fillMaxWidth()) {
             Text("背景の写真を外す")
         }

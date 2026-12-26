@@ -791,13 +791,25 @@ class CanvasSceneRenderer(
             workClipPath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
             canvas.clipPath(workClipPath)
 
-            // Center-crop scaling into bounds
+            // Restrict panning to overflow so the frame remains covered.
             val scale = maxOf(w / bitmap.width.toFloat(), h / bitmap.height.toFloat())
-            val drawW = bitmap.width * scale
-            val drawH = bitmap.height * scale
-            val dest = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
+            val zoom = element.cropZoom.coerceIn(1f, 3f)
+            val drawW = bitmap.width * scale * zoom
+            val drawH = bitmap.height * scale * zoom
+            val x = bounds.left - (drawW - w) * element.cropX.coerceIn(0f, 1f)
+            val y = bounds.top - (drawH - h) * element.cropY.coerceIn(0f, 1f)
+            val dest = RectF(x, y, x + drawW, y + drawH)
             fillPaint.alpha = (255 * alphaFactor * frameAlpha).toInt().coerceIn(0, 255)
             canvas.drawBitmap(bitmap, null, dest, fillPaint)
+            if (element.topShade > 0f) {
+                fillPaint.alpha = 255
+                fillPaint.shader = gradients.linear(
+                    0f, bounds.top, 0f, .30f * h,
+                    applyAlpha(Color.BLACK, alphaFactor * element.topShade.coerceIn(0f, .9f)), Color.TRANSPARENT,
+                )
+                canvas.drawRect(bounds, fillPaint)
+                fillPaint.shader = null
+            }
             fillPaint.alpha = 255
             canvas.restore()
         } else if (showMissingImagePlaceholder) {

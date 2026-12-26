@@ -18,6 +18,10 @@ class QuickActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             QuickNotifications.ACTION_TORCH -> async { TorchController.toggle(app) }
             QuickNotifications.ACTION_TODO_DONE -> {
+                if (!QuickNotifications.isEnabled(app) ||
+                    com.lockcanvas.app.data.OptionalFeature.QUICK_TODO_ON_LOCKSCREEN !in
+                        com.lockcanvas.app.data.FeatureSettings.getInstance(app).enabled.value
+                ) return
                 val id = intent.getStringExtra(QuickNotifications.EXTRA_TODO_ID) ?: return
                 async { TodoRepository.getInstance(app).setDone(id, true) }
             }

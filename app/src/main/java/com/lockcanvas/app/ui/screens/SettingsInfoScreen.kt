@@ -1,6 +1,10 @@
 package com.lockcanvas.app.ui.screens
 
 import android.Manifest
+import com.lockcanvas.app.ui.guide.StartPage
+import com.lockcanvas.app.ui.guide.historyEnabled
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -74,6 +78,7 @@ fun SettingsInfoScreen(
     optionalFeatures: Set<OptionalFeature>,
     onSetOptionalFeature: (OptionalFeature, Boolean) -> Unit,
     onOpenTodo: () -> Unit = {},
+    onHistorySettings: () -> Unit = {},
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -120,7 +125,7 @@ fun SettingsInfoScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("壁紙を選ぶ")
+                        Text("設定を閉じる")
                     }
                 }
             }
@@ -134,6 +139,23 @@ fun SettingsInfoScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState()),
         ) {
+            val context = LocalContext.current
+            var start by remember { mutableStateOf(StartPage.load(context)) }
+            Text("起動時に開く画面", Modifier.padding(16.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            StartPage.available.forEach { option ->
+                ListItem(
+                    headlineContent = { Text(option.label) },
+                    leadingContent = { RadioButton(start == option, onClick = null) },
+                    modifier = Modifier.selectable(start == option, role = Role.RadioButton) {
+                        start = option
+                        option.save(context)
+                    },
+                )
+            }
+            if (historyEnabled) TextButton(onClick = onHistorySettings, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("通知の記録対象・期限・消去")
+            }
+            HorizontalDivider()
             SpecListItem(
                 icon = Icons.Outlined.Wallpaper,
                 headline = "壁紙の変更と保存",

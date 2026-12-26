@@ -1,0 +1,167 @@
+package com.lockcanvas.app.ui.history
+
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lockcanvas.app.notifications.*
+import kotlinx.coroutines.delay
+
+private class HistorySession(val fromSettings: Boolean) {
+    var settings by mutableStateOf(fromSettings)
+    var agreed by mutableStateOf(false)
+    var selected by mutableStateOf<Long?>(null)
+    var filter by mutableStateOf(HistoryFilter())
+    val scroll = LazyListState()
+}
+
+@Composable
+fun HistoryScreen(onBack: () -> Unit, openSettings: Boolean = false) {
+    val activity = checkNotNull(LocalActivity.current)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val store = remember(activity) { CaptureStore.get(activity) }
+    var session by remember(openSettings) { mutableStateOf(HistorySession(openSettings)) }
+    var visible by remember { mutableStateOf(false) }
+    DisposableEffect(activity, lifecycle, openSettings) {
+        val window = activity.window
+        val secured = window.attributes.flags and FLAG_SECURE != 0
+        window.addFlags(FLAG_SECURE)
+        val keyguard = activity.getSystemService(KeyguardManager::class.java)
+        val power = activity.getSystemService(PowerManager::class.java)
+        fun checkVisibility() {
+            val locked = power?.isInteractive != true ||
+                keyguard?.isKeyguardLocked != false || keyguard.isDeviceLocked
+            visible = !locked && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (locked) session = HistorySession(false)
+            if (visible) store.refresh()
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                    visible = false
+                    session = HistorySession(false)
+                } else checkVisibility()
+            }
+        }
+        ContextCompat.registerReceiver(activity, receiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_TIME_CHANGED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val observer = LifecycleEventObserver { _, _ -> checkVisibility() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            activity.unregisterReceiver(receiver)
+            if (!secured) window.clearFlags(FLAG_SECURE)
+        }
+    }
+    // Search fields and scroll state must never enter savedInstanceState.
+    if (visible) CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+        key(session) { HistoryContent(store, session, onBack) }
+    } else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TextButton(onClick = onBack) { Text("履歴を閉じる") }
+        }
+    }
+}
+
+@Composable
+private fun HistoryContent(store: CaptureStore, session: HistorySession, onBack: () -> Unit) {
+    val state by store.state.collectAsStateWithLifecycle()
+    val now by produceState(System.currentTimeMillis(), state.rows) {
+        while (true) {
+            value = System.currentTimeMillis()
+            val expiry = state.rows.filter { it.expiresAt > value }.minOfOrNull { it.expiresAt }
+            delay(((expiry ?: Long.MAX_VALUE) - value).coerceIn(1L, 30_000L))
+        }
+    }
+    val rows = remember(state.rows, now) {
+        state.rows.filter { it.expiresAt > maxOf(now, System.currentTimeMillis()) }
+    }
+    val detail = rows.find { it.id == session.selected }
+    LaunchedEffect(detail) {
+        if (detail == null) session.selected = null
+    }
+    val back: () -> Unit = {
+        when {
+            session.agreed -> session.agreed = false
+            session.settings && session.fromSettings -> onBack()
+            session.settings -> session.settings = false
+            detail != null -> session.selected = null
+            session.filter != HistoryFilter() -> {
+                session.filter = HistoryFilter()
+                session.scroll.requestScrollToItem(0)
+            }
+            else -> onBack()
+        }
+    }
+    BackHandler(onBack = back)
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "戻る")
+            }
+            Text(
+                when {
+                    session.settings -> "記録の設定"
+                    detail != null -> "通知の詳細"
+                    else -> "通知"
+                },
+                Modifier.weight(1f), style = MaterialTheme.typography.titleLarge
+            )
+            if (!session.settings && detail == null) {
+                TextButton(onClick = { session.settings = true }) { Text("記録の設定") }
+            }
+        }
+        if (session.settings) {
+            RecordingSettings(
+                store, state, state.allRows.filter { it.expiresAt > now }, now, session.agreed,
+                agree = { session.agreed = true },
+                cancel = back,
+                done = {
+                    session.agreed = false
+                    session.settings = false
+                }
+            )
+        } else BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 780.dp
+            Row {
+                if (wide || detail == null) Box(Modifier.weight(1f)) {
+                    HistoryList(
+                        store, state, rows, now, session.scroll, session.filter,
+                        update = {
+                            session.filter = it
+                            session.selected = null
+                        },
+                        select = { session.selected = it },
+                        settings = { session.settings = true }
+                    )
+                }
+                if (detail != null) Box(Modifier.weight(1f)) {
+                    key(detail.id) { NotificationDetail(store, detail, now) }
+                }
+            }
+        }
+    }
+}

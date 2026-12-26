@@ -1,0 +1,132 @@
+package com.lockcanvas.app.ui.history
+
+import android.app.Activity
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.lockcanvas.app.notifications.*
+
+@Composable
+internal fun ConfirmRemoval(message: String, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("消去しますか？") },
+        text = {
+            Text("$message\n消去した記録は復元できません。元の通知は消しません。",
+                Modifier.verticalScroll(rememberScrollState()))
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text("キャンセル") } },
+        confirmButton = { TextButton(onClick = confirm) { Text("消去して続ける") } },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+    )
+}
+
+@Composable
+internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long) {
+    var confirm by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = {
+            when {
+                !row.held -> store.hold(row.id)
+                row.normalExpiry <= maxOf(now, System.currentTimeMillis()) -> confirm = true
+                else -> store.release(row.id)
+            }
+        },
+        modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)
+    ) {
+        val until = (row.createdAt + 30 * DAY).stamp()
+        Text(if (row.held) "確認を終える（あとで · $until まで）" else "あとで（$until まで）")
+    }
+    if (confirm) ConfirmRemoval("通常の期限を過ぎています。「確認を終える」と、この「あとで」1件を消去します。",
+        { confirm = false }) {
+        store.release(row.id, true)
+        confirm = false
+    }
+}
+
+private fun Activity.openNotificationSettings(row: HistoryRow, channel: String?): String? {
+    val choices = buildList {
+        if (channel != null) add(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, row.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, channel))
+        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, row.packageName))
+        add(Intent("android.settings.NOTIFICATION_SETTINGS"))
+    }
+    val opened = choices.firstOrNull { runCatching { startActivity(it) }.isSuccess }
+    return when (opened?.action) {
+        Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS -> null
+        Settings.ACTION_APP_NOTIFICATION_SETTINGS -> "種類別の画面を開けなかったため、アプリの通知設定を開きました。"
+        null -> "端末の設定から「通知」→「アプリの通知」→「${row.label}」を選んでください。"
+        else -> "個別の設定を開けなかったため、通知設定を開きました。"
+    }
+}
+
+@Composable
+internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long) {
+    val activity = checkNotNull(LocalActivity.current)
+    var confirm by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var expired by remember(row.updatedAt) { mutableStateOf(false) }
+    val launch = remember(row.packageName) { activity.packageManager.getLaunchIntentForPackage(row.packageName) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(row.label, style = MaterialTheme.typography.headlineSmall)
+        Text(row.packageName, style = MaterialTheme.typography.bodyMedium)
+        Text("投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
+        if (row.held) {
+            SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated)
+        }
+        SavedText("最新", row.textAllowed, row.title, row.body, row.truncated)
+        HoldButton(store, row, now)
+        if (row.canOpen && !expired) {
+            Button(onClick = {
+                if (!store.open(row.id, activity)) {
+                    expired = true
+                    message = "元の通知はもう開けません。"
+                }
+            }) { Text("元の通知を開く") }
+        } else if (launch != null) {
+            OutlinedButton(onClick = {
+                runCatching { activity.startActivity(launch) }.onFailure { message = "アプリを開けませんでした。" }
+            }) { Text("アプリを開く") }
+        }
+        message?.let { Text(it) }
+        HorizontalDivider()
+        Text("音や振動を減らす", style = MaterialTheme.typography.titleMedium)
+        Text("サイレントにすると同じ種類の通知すべてに影響します。通知をオフにすると履歴にも残らないことがあります。広告と配達が同じ種類なら、アプリ内で送信元ごとの設定を確認してください。")
+        Text("元に戻すには、同じ設定で「デフォルト」を選びます。")
+        OutlinedButton(onClick = {
+            message = activity.openNotificationSettings(row, store.channel(row.id))
+        }) { Text("通知設定を開く") }
+        TextButton(onClick = { confirm = true }) { Text("この記録を消去", color = MaterialTheme.colorScheme.error) }
+    }
+    if (confirm) ConfirmRemoval("この記録1件" + if (row.held) "（あとでを含む）" else "", { confirm = false }) {
+        store.delete(row.id)
+        confirm = false
+    }
+}
+
+@Composable
+private fun SavedText(heading: String, allowed: Boolean, title: String?, body: String?, truncated: Boolean) {
+    Text(heading, style = MaterialTheme.typography.titleMedium)
+    when {
+        !allowed -> Text("タイトルと本文は保存していません。")
+        title.isNullOrBlank() && body.isNullOrBlank() -> Text("タイトルと本文を取得できませんでした。")
+        else -> {
+            title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+            body?.let { Text(it) }
+            if (truncated) Text("長いため一部のみ保存しました。")
+        }
+    }
+}
