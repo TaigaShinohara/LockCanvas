@@ -45,8 +45,8 @@ android {
         applicationId = "com.lockcanvas.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.4.1"
+        versionCode = 17
+        versionName = "0.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

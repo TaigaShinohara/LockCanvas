@@ -20,42 +20,18 @@ import java.time.format.DateTimeFormatter
 
 private fun Long.local() = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault())
 internal fun Long.stamp() = local().format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
-private fun Long.date() = local().toLocalDate()
+internal fun Long.date() = local().toLocalDate()
 private fun LocalDate.name(today: LocalDate) = when (this) {
     today -> "今日"
     today.minusDays(1) -> "昨日"
     else -> format(DateTimeFormatter.ofPattern("M月d日"))
 }
 
-internal data class HistoryFilter(
-    val later: Boolean = false,
-    val query: String = "",
-    val app: String? = null,
-    val day: LocalDate? = null,
-    val removed: Boolean = false,
-    val all: Boolean = later,
-) {
-    fun scope(rows: List<HistoryRow>, now: Long, days: Int) = rows.filter {
-        it.expiresAt > now && (!later || it.held) && (app == null || it.packageName == app) &&
-            (!removed || it.reason != null) &&
-            (if (day != null) it.updatedAt.date() == day else all || it.updatedAt >= now - days * DAY)
-    }
-
-    fun matches(row: HistoryRow): Boolean {
-        val term = query.trim()
-        return row.label.contains(term, ignoreCase = true) ||
-            row.savedWords().any { it.contains(term, ignoreCase = true) }
-    }
-}
-
-internal fun HistoryRow.savedWords() = if (!textAllowed) emptyList()
-    else listOfNotNull(title, body, heldTitle, heldBody).filter(String::isNotBlank)
-
 internal fun HistoryRow.status() = when {
     unknown -> "状態不明"
     active -> "掲載中"
     absent -> "再確認時に通知なし"
-    else -> "消去を確認"
+    else -> "消えた通知"
 }
 
 internal fun CaptureState.status() = when {
@@ -63,8 +39,8 @@ internal fun CaptureState.status() = when {
     !access -> "通知へのアクセスなし"
     targets.isEmpty() -> "記録対象なし"
     !recording -> "記録を停止中"
-    connected -> "記録中"
-    gap -> "接続が途切れています"
+    connected -> sessionAt?.let { "記録中・今回 ${it.stamp()}から" } ?: "記録中"
+    gaps.any { it.untilAt == null } -> "接続が途切れています"
     else -> "接続の準備中"
 }
 
@@ -85,7 +61,7 @@ private fun Choice(title: String, choices: List<String>, select: (Int) -> Unit) 
 private fun StandardHistory() {
     val activity = checkNotNull(LocalActivity.current)
     var unavailable by remember { mutableStateOf(false) }
-    Text("すでに消した通知を探す", style = MaterialTheme.typography.titleMedium)
+    Text("今探す", style = MaterialTheme.typography.titleMedium)
     Text("Pixel では以前から「通知履歴」がオンなら、過去24時間の通知を確認できます。設定 → 通知 → 通知履歴を開きます。", style = MaterialTheme.typography.bodyMedium)
     if (!unavailable) OutlinedButton(onClick = {
         unavailable = runCatching {
@@ -95,120 +71,164 @@ private fun StandardHistory() {
     else Text("直接開けませんでした。端末の設定で「通知履歴」を検索してください。")
 }
 
+internal fun HistoryGap.description(): String {
+    val label = when (reason) {
+        GapReason.CLOCK -> return "端末の時刻変更・記録範囲は不明です"
+        GapReason.MANUAL -> "手動停止"
+        GapReason.EMPTY -> "対象なし"
+        GapReason.ACCESS -> "通知アクセスなし"
+        GapReason.DISCONNECTED -> "接続中断"
+        GapReason.OVERLOAD -> "受信集中"
+        GapReason.FAILED -> "保存失敗"
+        GapReason.UNKNOWN -> "理由不明"
+    }
+    val note = if (reason == GapReason.MANUAL || reason == GapReason.EMPTY) "記録なし" else "記録に抜けの可能性"
+    return "$label ${fromAt.stamp()}〜${untilAt?.stamp() ?: "現在"}・$note"
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun SearchFilters(
+    state: CaptureState, today: LocalDate, filter: HistoryFilter, update: (HistoryFilter) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        filter.query, { update(filter.copy(query = it)) }, Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text(if (state.counts.text > 0) "アプリ名・保存した言葉で検索" else "アプリ名で検索") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(!filter.removed && !filter.later, {
+            update(filter.copy(removed = false, uncertain = false, later = false, all = false))
+        }, { Text("すべて") })
+        FilterChip(filter.removed, {
+            update(filter.copy(removed = !filter.removed, uncertain = false))
+        }, { Text("消えた通知") })
+        FilterChip(filter.later, {
+            update(filter.copy(later = !filter.later, all = !filter.later, removed = false, uncertain = false))
+        }, { Text("あとで") })
+        TextButton(onClick = { expanded = !expanded }) { Text("絞り込み ${filter.conditions}") }
+        if (filter.conditions > 0) TextButton(onClick = {
+            update(HistoryFilter(later = filter.later, removed = filter.removed))
+        }) { Text("条件を解除") }
+    }
+    if (filter.removed) {
+        Text(if (filter.uncertain) "終了を確認できなかった通知です。"
+            else "終了を確認した通知です。送信元の取り消しも含みます。", style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { update(filter.copy(uncertain = !filter.uncertain)) }) {
+            Text(if (filter.uncertain) "消えた通知に戻る" else "別の候補を見る（再確認時になし・状態不明）")
+        }
+    }
+    if (expanded) {
+        val apps = state.byApp.keys.toList()
+        fun label(pkg: String) = state.candidates[pkg] ?: pkg
+        val period = if (filter.later) "全保留期間" else "直近${state.days}日"
+        val dates = (0L..30L).map { today.minusDays(it) }
+        Text("日付は通知の更新日です。", style = MaterialTheme.typography.bodyMedium)
+        FlowRow {
+            Choice(filter.day?.name(today) ?: period, listOf(period) + dates.map { it.name(today) }) {
+                update(filter.copy(day = dates.getOrNull(it - 1)))
+            }
+            Choice(filter.app?.let(::label) ?: "すべてのアプリ",
+                listOf("すべてのアプリ") + apps.map { "${label(it)}\n$it" }) {
+                update(filter.copy(app = apps.getOrNull(it - 1)))
+            }
+        }
+    }
+}
+
+@Composable
 internal fun HistoryList(
-    store: CaptureStore, state: CaptureState, rows: List<HistoryRow>, now: Long,
-    scroll: LazyListState, filter: HistoryFilter, update: (HistoryFilter) -> Unit,
+    store: CaptureStore, state: CaptureState, pages: HistoryPages, now: Long,
+    scroll: LazyListState, filter: HistoryFilter, reload: () -> Unit, update: (HistoryFilter) -> Unit,
     select: (Long) -> Unit, settings: () -> Unit,
 ) {
     val today = now.date()
-    val scope = remember(rows, filter.copy(query = ""), now, state.days) {
-        filter.scope(rows, now, state.days)
-    }
-    val shown = remember(scope, filter.query) { scope.filter(filter::matches) }
+    val shown = remember(pages.rows, now) { pages.rows.filter { it.expiresAt > now } }
     val duplicates = remember(shown) { shown.groupingBy { it.packageName to it.updatedAt / 60000 }.eachCount() }
-    val apps = remember(rows, state.targets, state.candidates) {
-        state.targets.keys.associateWith { state.candidates[it] ?: it } + rows.associate { it.packageName to it.label }
+    val gaps = remember(state.gaps, filter.day, filter.later, state.days, now) {
+        state.gaps.filter { filter.intersects(it, now, state.days) }
     }
-    val dates = remember(rows, today) {
-        (listOf(today, today.minusDays(1)) + rows.map { it.updatedAt.date() }).distinct()
-    }
+    val fresh = pages.arrivals?.let { it != state.arrivals } == true
     var expanded by remember { mutableStateOf(false) }
     LazyColumn(
-        state = scroll, contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        state = scroll, contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item("status") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(listOfNotNull(state.status(), state.startedAt?.let { "${it.stamp()} から" }).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                Text(state.status(), style = MaterialTheme.typography.bodyMedium)
+                if (state.stale) Text("記録が変わりました。内容を再確認してください。")
                 if (state.failed || state.recording && !state.connected) {
                     TextButton(onClick = { store.refresh() }) { Text("再確認") }
                 }
-                if (state.gaps.isNotEmpty()) {
-                    val gap = state.gaps.first()
-                    Text("${gap.fromAt.stamp()} 〜 ${gap.untilAt?.stamp() ?: "現在"}\nこの間の通知が抜けている可能性があります。",
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (state.gaps.size > 1) TextButton(onClick = { expanded = !expanded }) {
-                        Text(if (expanded) "閉じる" else "ほかの未確認期間を見る")
-                    }
-                    if (expanded) state.gaps.drop(1).forEach {
-                        Text("${it.fromAt.stamp()} 〜 ${it.untilAt?.stamp() ?: "現在"}")
-                    }
+                gaps.firstOrNull()?.let { Text(it.description(), style = MaterialTheme.typography.bodySmall) }
+                if (gaps.size > 1) TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "閉じる" else "ほかの未記録・未確認期間を見る")
                 }
-                if (rows.isEmpty() && !state.recording) {
+                if (expanded) gaps.drop(1).forEach { Text(it.description()) }
+            }
+        }
+        if (state.counts.total == 0) {
+            item("empty") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StandardHistory()
                     HorizontalDivider()
-                    Text("今から選んだアプリの通知を記録できます。開始前の通知は取り込めません。")
+                    Text("次から残す", style = MaterialTheme.typography.titleMedium)
+                    Text("記録開始後の対象アプリの通知だけが残ります。開始前の通知は取り込めません。")
                     Button(onClick = settings) { Text("記録の設定へ") }
                 }
             }
+            return@LazyColumn
         }
         item("filters") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(!filter.later, { update(HistoryFilter()) }, { Text("履歴") })
-                    FilterChip(filter.later, { update(HistoryFilter(later = true)) }, { Text("あとで") })
+            Column {
+                SearchFilters(state, today, filter, update)
+                if (pages.hiddenHeld) {
+                    Text("絞り込みで非表示の保留があります")
+                    TextButton(onClick = { update(HistoryFilter(later = true)) }) { Text("すべて見る") }
                 }
-                OutlinedTextField(
-                    filter.query, { update(filter.copy(query = it)) }, Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(if (scope.any { it.savedWords().isNotEmpty() }) "アプリ名・保存した言葉で検索" else "アプリ名で検索") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
-                )
-                val recent = "直近${state.days}日"
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Choice(filter.day?.name(today) ?: if (filter.all) "全期間" else recent,
-                        listOf(recent, "全期間") + dates.map { it.name(today) }) {
-                        update(filter.copy(day = dates.getOrNull(it - 2), all = it == 1))
-                    }
-                    Choice(filter.app?.let { apps[it] ?: it } ?: "すべてのアプリ",
-                        listOf("すべてのアプリ") + apps.map { (pkg, label) -> "$label\n$pkg" }) {
-                        update(filter.copy(app = apps.keys.elementAtOrNull(it - 1)))
-                    }
-                    FilterChip(filter.removed, { update(filter.copy(removed = !filter.removed)) }, { Text("消去を確認") })
-                    if (filter != HistoryFilter(later = filter.later)) {
-                        TextButton(onClick = { update(HistoryFilter(later = filter.later)) }) { Text("条件を解除") }
-                    }
-                }
+                if (fresh) TextButton(onClick = reload) { Text("新しい記録を見る") }
             }
         }
-        if (shown.isEmpty()) item("none") {
+        if (!pages.loading && shown.isEmpty() && !pages.more) item("none") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("この条件の記録はありません", style = MaterialTheme.typography.titleMedium)
-                Text("記録対象　" + state.targets.keys.joinToString("、") { apps[it] ?: it }.ifEmpty { "未選択" })
-                if (filter.later) Text("履歴で「あとで」を選ぶと、最初の記録から30日間ここに残ります。")
-                if (rows.isNotEmpty() || state.recording) StandardHistory()
-            }
-        }
-        if (shown.isNotEmpty()) item("quiet-help") {
-            Text("「音・振動の設定」で同じ種類の通知をまとめてサイレントにできます。配達なども含まれる場合はご注意ください。元に戻すには「デフォルト」を選びます。",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        itemsIndexed(shown, key = { _, row -> row.id }) { index, row ->
-            if (shown.getOrNull(index - 1)?.updatedAt?.date() != row.updatedAt.date()) {
-                Text(row.updatedAt.date().name(today), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
-            }
-            val repeated = (duplicates[row.packageName to row.updatedAt / 60000] ?: 0) > 1
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().clickable { select(row.id) }.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val time = row.updatedAt.local().format(DateTimeFormatter.ofPattern(if (repeated) "HH:mm:ss" else "HH:mm"))
-                    Text("$time　${row.label}", style = MaterialTheme.typography.titleMedium)
-                    Text(listOfNotNull(row.status(), "まとめ通知".takeIf { row.summary },
-                        "受信順 #${row.id}".takeIf { repeated }).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-                    Text(row.savedWords().firstOrNull() ?: if (row.textAllowed) "本文を取得できませんでした" else "本文は保存していません",
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (repeated && row.savedWords().isEmpty()) {
-                        Text("保存内容だけでは区別できません", style = MaterialTheme.typography.bodyMedium)
+                state.startedAt?.let { Text("記録の開始　${it.stamp()}") }
+                Text("現在の対象 ${state.targets.size}アプリ・本文あり ${state.targets.values.count { it }}アプリ")
+                filter.app?.let {
+                    when (state.targets[it]) {
+                        null -> Text("このアプリは現在、記録対象外です。")
+                        false -> Text("現在、このアプリの本文は保存していません。")
+                        true -> Unit
                     }
                 }
-                FlowRow(Modifier.padding(horizontal = 8.dp)) {
-                    HoldButton(store, row, now)
-                    QuietShortcut(store, row)
-                }
+                if (filter.later) Text("「あとで」は最初の記録から最長30日間残ります。")
+                Text("開始前や対象外の通知、保存期限を過ぎた記録、保存していない言葉は見つかりません。")
+                if (filter != HistoryFilter()) OutlinedButton(onClick = { update(HistoryFilter()) }) { Text("すべての条件を解除") }
+                StandardHistory()
             }
+        }
+        itemsIndexed(shown, key = { _, row -> row.id }) { _, row ->
+            val repeated = (duplicates[row.packageName to row.updatedAt / 60000] ?: 0) > 1
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().clickable { select(row.id) }.padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
+                    val time = row.updatedAt.local().format(DateTimeFormatter.ofPattern(if (repeated) "HH:mm:ss" else "HH:mm"))
+                    Text("${row.updatedAt.date().name(today)} $time　${row.label}", style = MaterialTheme.typography.titleMedium)
+                    if (row.matchSource(filter.query) == "保留時の本文に一致") Text("保留時の本文に一致", style = MaterialTheme.typography.labelMedium)
+                    Text(row.excerpt(filter.query), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(row.status(), "まとめ通知".takeIf { row.summary },
+                        "受信順 #${row.id}".takeIf { repeated }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    if (repeated && !row.textAllowed) Text("保存内容だけでは区別できません")
+                }
+                HoldButton(store, row, now)
+            }
+        }
+        if (pages.loading) item("loading") {
+            TextButton(onClick = { pages.loading = false }) { Text("検索中・取り消す") }
+        } else if (pages.more) item("more") {
+            OutlinedButton(onClick = { pages.loading = true }) { Text(if (shown.isEmpty()) "再検索" else "続きを見る") }
         }
     }
 }

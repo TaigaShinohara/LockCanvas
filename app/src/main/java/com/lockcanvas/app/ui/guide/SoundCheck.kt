@@ -1,0 +1,39 @@
+package com.lockcanvas.app.ui.guide
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+
+internal const val HISTORY_SOUND = "HistorySound"
+
+internal fun Context.pendingGuide() = getSharedPreferences("navigation", Context.MODE_PRIVATE)
+    .getString("pending", null)
+
+internal fun Context.trackGuide(purpose: String?) {
+    getSharedPreferences("navigation", Context.MODE_PRIVATE).edit().putString("pending", purpose).apply()
+}
+
+@Composable
+internal fun SoundCheck(finish: () -> Unit) {
+    var more by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
+    if (later) {
+        Text("「整える」から確認を再開できます。")
+        return
+    }
+    Column {
+        Text("次に同じ通知が来たとき、音と振動を確認してください。")
+        if (more) Text("同じ設定をもう一度確認してください。広告と配達が同じ種類なら、アプリ内の配信設定で分けられるか確認しましょう。")
+        Row {
+            TextButton(onClick = finish) { Text("確認できた") }
+            TextButton(onClick = { more = true }) { Text("まだ気になる") }
+        }
+        Row {
+            TextButton(onClick = { later = true }) { Text("あとで確認") }
+            TextButton(onClick = finish) { Text("確認を取り消す") }
+        }
+    }
+}

@@ -2,7 +2,10 @@ package com.lockcanvas.app.ui.guide
 
 import android.content.Context
 import android.content.Intent
-import android.provider.Settings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lockcanvas.app.HistoryActivity
+import com.lockcanvas.app.notifications.CaptureStore
+import com.lockcanvas.app.notifications.GapReason
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -75,14 +78,22 @@ internal fun GuideScreen(
     onPreview: (CanvasDesign) -> Unit,
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("navigation", Context.MODE_PRIVATE) }
-    var pending by remember { mutableStateOf(Guide.entries.find { it.name == prefs.getString("pending", null) }) }
+    var purpose by remember { mutableStateOf(context.pendingGuide()) }
+    val pending = Guide.entries.find { it.name == purpose }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("navigation", Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "pending") purpose = context.pendingGuide()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var page by rememberSaveable { mutableStateOf<Guide?>(null) }
     val current = page
     fun close() { page = page?.parent }
     fun track(value: Guide?) {
-        pending = value
-        prefs.edit().putString("pending", value?.name).apply()
+        purpose = value?.name
+        context.trackGuide(purpose)
     }
     BackHandler(current != null) { close() }
     Scaffold(
@@ -110,6 +121,21 @@ internal fun GuideScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (current == null) {
+                    if (historyEnabled) {
+                        val capture by CaptureStore.get(context).state.collectAsStateWithLifecycle()
+                        val gap = capture.gaps.firstOrNull { it.untilAt == null }
+                        if (capture.failed || (capture.targets.isNotEmpty() && gap != null &&
+                                gap.reason !in setOf(GapReason.MANUAL, GapReason.EMPTY))) {
+                            TextButton(onClick = {
+                                context.startActivity(Intent(context, HistoryActivity::class.java).putExtra("settings", true))
+                            }) { Text("記録が中断しています。再開方法を確認") }
+                        }
+                        if (purpose == HISTORY_SOUND) {
+                            Text("音と振動の確認を続ける")
+                            TextButton(onHistory) { Text("通知を選び直す") }
+                            SoundCheck { track(null) }
+                        }
+                    }
                     pending?.let {
                         Text("設定の続き", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -138,13 +164,14 @@ internal fun GuideScreen(
                     }
                     if (current == Guide.Sound) {
                         var failed by remember { mutableStateOf(false) }
-                        Text("音が気になるアプリが分かるなら、通知の種類を選んで「サイレント」に。配達も同じ種類なら一緒に静かになります。戻すには「デフォルト」を選びます。",
+                        Text("音が気になるアプリが分かるなら、通知の種類を選んで「サイレント」に。配達も同じ種類なら一緒に静かになります。戻すときのために今の設定を確認してください。",
                             style = MaterialTheme.typography.bodyMedium)
                         Button(onClick = {
-                            track(Guide.First)
                             failed = !openSettings(context, Guide.First)
+                            if (!failed) track(Guide.First)
                         }) { Text("アプリ別の通知設定を開く") }
                         if (failed) Text("端末の設定で「アプリの通知」を検索してください。")
+                        if (pending == Guide.First) SoundCheck { track(null) }
                     }
                     if (current == Guide.Shortcuts) {
                         Text("同じ操作をいくつも置くと通知欄が狭くなります。まずは今あるボタンを確認しましょう。")
@@ -169,8 +196,8 @@ private fun ColumnScope.Instructions(
     val context = LocalContext.current
     var fallback by rememberSaveable { mutableStateOf(false) }
     val directions = when (page) {
-        Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。音を戻すには同じ場所で「デフォルト」を選びます。"
-        Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。戻すときはオフにします。"
+        Guide.First -> "通知を長押しして、静かにしたい種類を「サイレント」にします。戻すときは同じ場所で元の設定を選びます。"
+        Guide.Burst -> "端末の設定で「通知のクールダウン」を検索し、オンにします。最初の音やアラーム、着信などは残る場合があります。"
         Guide.Modes -> "端末の標準モードなら、曜日・時刻と着信やアラームの例外を設定できます。解除は端末のモードから。"
         Guide.Display -> "Pixel ではホームの空白を長押しし「壁紙とスタイル」→「ロック画面」から時計を小さくしたり、通知をコンパクトにできます。戻すときも同じ場所を使います。"
         Guide.Past -> "端末の設定で「通知履歴」を探してください。Pixel では、あらかじめ有効にした後の直近24時間の消去通知を確認できます。"
@@ -198,11 +225,13 @@ private fun ColumnScope.Instructions(
     if (effect != null) Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(effect, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
     }
+    val sound = page.parent == Guide.Sound
+    if (sound) Text("戻すときのために今の設定を確認してください。")
     if (page == Guide.Modes) SchedulePreview()
     if (page !in listOf(Guide.Write, Guide.Search)) {
         Button(onClick = {
-            start()
             fallback = !openSettings(context, page)
+            if (!fallback) start()
         }) { Text(if (page == Guide.Modes) "端末の標準モードを開く" else "端末の設定を開く") }
         if (fallback) Text("該当画面を直接開けません。端末の設定で上の項目を探してください。")
     }
@@ -212,7 +241,7 @@ private fun ColumnScope.Instructions(
         Guide.Camera, Guide.Pay, Guide.Light, Guide.Write -> OutlinedButton(settings) { Text("クイック操作を設定する") }
         else -> Unit
     }
-    if (pending) {
+    if (pending && sound) SoundCheck(finish) else if (pending) {
         Text("変更が反映されたか端末で確認してください。")
         TextButton(finish) { Text("確認を終える") }
     }

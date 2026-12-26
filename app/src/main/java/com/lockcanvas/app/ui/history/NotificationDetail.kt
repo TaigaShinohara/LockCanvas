@@ -1,6 +1,6 @@
 package com.lockcanvas.app.ui.history
 
-import android.app.Activity
+import com.lockcanvas.app.ui.guide.*
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -39,9 +39,9 @@ internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long) {
     TextButton(
         onClick = {
             when {
-                !row.held -> store.hold(row.id)
+                !row.held -> store.hold(row.id, row)
                 row.normalExpiry <= maxOf(now, System.currentTimeMillis()) -> confirm = true
-                else -> store.release(row.id)
+                else -> store.release(row.id, expected = row)
             }
         },
         modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)
@@ -51,43 +51,87 @@ internal fun HoldButton(store: CaptureStore, row: HistoryRow, now: Long) {
     }
     if (confirm) ConfirmRemoval("通常の期限を過ぎています。「確認を終える」と、この「あとで」1件を消去します。",
         { confirm = false }) {
-        store.release(row.id, true)
+        store.release(row.id, true, row)
         confirm = false
     }
 }
 
-private fun Activity.openNotificationSettings(row: HistoryRow, channel: String?): String? {
-    val choices = buildList {
-        if (channel != null) add(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, row.packageName)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, channel))
-        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, row.packageName))
-        add(Intent("android.settings.NOTIFICATION_SETTINGS"))
-    }
-    val opened = choices.firstOrNull { runCatching { startActivity(it) }.isSuccess }
-    return when (opened?.action) {
-        Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS -> null
-        Settings.ACTION_APP_NOTIFICATION_SETTINGS -> "種類別の画面を開けなかったため、アプリの通知設定を開きました。"
-        null -> "端末の設定から「通知」→「アプリの通知」→「${row.label}」を選んでください。"
-        else -> "個別の設定を開けなかったため、通知設定を開きました。"
-    }
+internal fun sameChannel(shown: String, live: String?, unchanged: Boolean) =
+    shown.isNotBlank() && shown == live && unchanged
+
+internal class ChannelChoice {
+    var channel by mutableStateOf<String?>(null)
+    var ready by mutableStateOf(false)
 }
 
 @Composable
-internal fun QuietShortcut(store: CaptureStore, row: HistoryRow) {
+private fun QuietShortcut(store: CaptureStore, row: HistoryRow, choice: ChannelChoice) {
     val activity = checkNotNull(LocalActivity.current)
-    var message by remember(row.id) { mutableStateOf<String?>(null) }
-    TextButton(onClick = {
-        // Recheck the live notification at tap time. Never persist its channel ID.
-        message = activity.openNotificationSettings(row, store.channel(row.id))
-    }) { Text("音・振動の設定") }
-    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    val scope = rememberCoroutineScope()
+
+    var asking by remember(row.id) { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var manual by remember(row.id) { mutableStateOf(false) }
+    var check by remember { mutableStateOf(activity.pendingGuide() == HISTORY_SOUND) }
+    // Keep the narrower choice stable even if removal races with a tap.
+    LaunchedEffect(row.id) {
+        if (choice.ready) return@LaunchedEffect
+        choice.channel = store.channel(row.id, row)?.takeIf { it.isNotBlank() }
+        choice.ready = true
+    }
+    fun launch(shown: String?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val revision = store.state.value.revision
+                val current = if (shown != null) store.channel(row.id, row) else null
+                if (!activity.hasWindowFocus() || activity.isFinishing) return@launch
+                if (shown != null && !sameChannel(shown, current, revision == store.state.value.revision)) {
+                    asking = true
+                    return@launch
+                }
+                if (shown == null && store.detail(row.id)?.packageName != row.packageName) return@launch
+                if (!activity.hasWindowFocus() || row.expiresAt <= System.currentTimeMillis()) return@launch
+                val intent = if (shown == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, shown)
+                runCatching {
+                    activity.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, row.packageName))
+                }.onSuccess {
+                    activity.trackGuide(HISTORY_SOUND)
+                    check = true
+                }.onFailure {
+                    if (shown != null) asking = true else manual = true
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Text("戻すときのために今の設定を確認してください。")
+    if (choice.ready) TextButton(enabled = !busy, onClick = { launch(choice.channel) }) {
+        Text(if (choice.channel == null) "このアプリの通知設定" else "この通知の種類を設定")
+    }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        text = { Text("種類を確認できません。アプリ全体の設定を開きますか？") },
+        dismissButton = { TextButton({ asking = false }) { Text("中止") } },
+        confirmButton = { TextButton({ asking = false; launch(null) }) { Text("このアプリの通知設定") } },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+    )
+    if (manual) Text("端末の設定から「通知」→「アプリの通知」→「${row.label}」を選んでください。")
+    if (check) SoundCheck {
+        if (activity.pendingGuide() == HISTORY_SOUND) activity.trackGuide(null)
+        check = false
+    }
 }
 
 @Composable
-internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long) {
+internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long, query: String, channelChoice: ChannelChoice) {
+    val scope = rememberCoroutineScope()
     val activity = checkNotNull(LocalActivity.current)
     var confirm by remember { mutableStateOf(false) }
+    var deleteRevision by remember { mutableLongStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var expired by remember(row.updatedAt) { mutableStateOf(false) }
     val launch = remember(row.packageName) { activity.packageManager.getLaunchIntentForPackage(row.packageName) }
@@ -98,6 +142,7 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long)
         Text(row.label, style = MaterialTheme.typography.headlineSmall)
         Text(row.packageName, style = MaterialTheme.typography.bodyMedium)
         Text("投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
+        if (query.isNotBlank()) row.matchSource(query)?.let { Text(it) }
         if (row.held) {
             ManualTodo()
             SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated)
@@ -106,9 +151,11 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long)
         HoldButton(store, row, now)
         if (row.canOpen && !expired) {
             Button(onClick = {
-                if (!store.open(row.id, activity)) {
-                    expired = true
-                    message = "元の通知はもう開けません。"
+                scope.launch {
+                    if (!store.open(row.id, activity, row)) {
+                        expired = true
+                        message = "元の通知はもう開けません。"
+                    }
                 }
             }) { Text("元の通知を開く") }
         } else if (launch != null) {
@@ -120,12 +167,12 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long)
         HorizontalDivider()
         Text("音や振動を減らす", style = MaterialTheme.typography.titleMedium)
         Text("サイレントにすると同じ種類の通知すべてに影響します。通知をオフにすると履歴にも残らないことがあります。広告と配達が同じ種類なら、アプリ内で送信元ごとの設定を確認してください。")
-        Text("元に戻すには、同じ設定で「デフォルト」を選びます。")
-        QuietShortcut(store, row)
-        TextButton(onClick = { confirm = true }) { Text("この記録を消去", color = MaterialTheme.colorScheme.error) }
+        QuietShortcut(store, row, channelChoice)
+        HorizontalDivider()
+        TextButton(onClick = { deleteRevision = store.state.value.revision; confirm = true }) { Text("この記録を消去", color = MaterialTheme.colorScheme.error) }
     }
     if (confirm) ConfirmRemoval("この記録1件" + if (row.held) "（あとでを含む）" else "", { confirm = false }) {
-        store.delete(row.id)
+        store.delete(row.id, deleteRevision)
         confirm = false
     }
 }

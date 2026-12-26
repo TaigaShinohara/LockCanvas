@@ -59,10 +59,37 @@ data class HistoryRow(
     }
 }
 
+enum class GapReason { UNKNOWN, MANUAL, EMPTY, DISCONNECTED, ACCESS, FAILED, OVERLOAD, CLOCK }
+
+data class HistoryCounts(
+    val total: Int = 0,
+    val summaries: Int = 0,
+    val held: Int = 0,
+    val text: Int = 0,
+    val shortens: Int = 0,
+    val shortensText: Int = 0,
+    val shortensSummaries: Int = 0,
+    val heldText: Int = 0,
+    val nextExpiry: Long? = null,
+    val heldUntil: Long? = null,
+    val nextShortening: Long? = null,
+) {
+    operator fun plus(other: HistoryCounts) = HistoryCounts(
+        total + other.total, summaries + other.summaries, held + other.held,
+        text + other.text, shortens + other.shortens,
+        shortensText + other.shortensText, shortensSummaries + other.shortensSummaries,
+        heldText + other.heldText,
+        listOfNotNull(nextExpiry, other.nextExpiry).minOrNull(),
+        listOfNotNull(heldUntil, other.heldUntil).maxOrNull(),
+        listOfNotNull(nextShortening, other.nextShortening).minOrNull(),
+    )
+}
+
 data class HistoryGap(
     val id: Long = 0,
     val fromAt: Long,
     val untilAt: Long? = null,
+    val reason: GapReason = GapReason.UNKNOWN,
 )
 
 internal data class Source(val packageName: String, val textAllowed: Boolean)
@@ -72,13 +99,14 @@ internal data class Consent(
     val days: Int = 7,
     val startedAt: Long? = null,
     val lastConfirmed: Long? = null,
+    val sessionAt: Long? = null,
     val running: Boolean = false,
     val generation: Long = 0,
     val salt: String = java.util.UUID.randomUUID().toString(),
 )
 
 internal class HistoryDatabase(context: Context, name: String? = "lockcanvas-history.db") :
-    SQLiteOpenHelper(context, name, null, 1) {
+    SQLiteOpenHelper(context, name, null, 2) {
     private val dao = HistoryDao(this)
 
     fun history() = dao
@@ -102,6 +130,11 @@ internal class HistoryDatabase(context: Context, name: String? = "lockcanvas-his
     }
 
     override fun onCreate(db: SQLiteDatabase) {
+        createV1(db)
+        onUpgrade(db, 1, 2)
+    }
+
+    internal fun createV1(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE Consent(
                 id INTEGER PRIMARY KEY CHECK(id=1),
@@ -163,11 +196,22 @@ internal class HistoryDatabase(context: Context, name: String? = "lockcanvas-his
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("History migration required from $oldVersion to $newVersion")
+        // SQLiteOpenHelper wraps the entire upgrade (including user_version) in one transaction.
+        check(oldVersion == 1 && newVersion == 2)
+        db.execSQL("ALTER TABLE Consent ADD COLUMN sessionAt INTEGER")
+        db.execSQL("ALTER TABLE HistoryGap ADD COLUMN reason TEXT NOT NULL DEFAULT 'UNKNOWN'")
+        db.execSQL("CREATE INDEX children ON HistoryRow(groupId) WHERE summary=0")
+        db.execSQL("CREATE INDEX by_app ON HistoryRow(packageName)")
     }
 }
 
-internal class HistoryDao(private val helper: HistoryDatabase) {
+// Independent rollback switches for a corrective build. Both paths keep v2,
+// consent, expiration, visibility and confirmation rules.
+internal class HistoryDao(
+    private val helper: HistoryDatabase,
+    private val useKeyset: Boolean = true,
+    private val useAggregates: Boolean = true,
+) {
     private val db get() = helper.writableDatabase
     private val expired = "((heldAt IS NULL AND normalExpiry<=?) OR createdAt<=?)"
 
@@ -189,6 +233,7 @@ internal class HistoryDao(private val helper: HistoryDatabase) {
         days = requireNotNull(number("days")?.toInt()),
         startedAt = number("startedAt"),
         lastConfirmed = number("lastConfirmed"),
+        sessionAt = number("sessionAt"),
         running = flag("running"),
         generation = requireNotNull(number("generation")),
         salt = requireNotNull(text("salt")),
@@ -199,6 +244,7 @@ internal class HistoryDao(private val helper: HistoryDatabase) {
         put("days", value.days)
         put("startedAt", value.startedAt)
         put("lastConfirmed", value.lastConfirmed)
+        put("sessionAt", value.sessionAt)
         put("running", value.running)
         put("generation", value.generation)
         put("salt", value.salt)
@@ -218,11 +264,13 @@ internal class HistoryDao(private val helper: HistoryDatabase) {
         id = requireNotNull(number("id")),
         fromAt = requireNotNull(number("fromAt")),
         untilAt = number("untilAt"),
+        reason = GapReason.valueOf(requireNotNull(text("reason"))),
     )
 
     private fun values(value: HistoryGap) = ContentValues().apply {
         put("fromAt", value.fromAt)
         put("untilAt", value.untilAt)
+        put("reason", value.reason.name)
     }
 
     private fun Cursor.readHistoryRow() = HistoryRow(
@@ -295,6 +343,92 @@ internal class HistoryDao(private val helper: HistoryDatabase) {
     fun rows(): List<HistoryRow> =
         read("SELECT * FROM HistoryRow ORDER BY updatedAt DESC, id DESC") { readHistoryRow() }
 
+    // Keyset rather than OFFSET. Explicit first comparison permits an index seek on old SQLite.
+    fun page(now: Long, after: HistoryRow? = null, limit: Int = 50, query: String = ""): List<HistoryRow> {
+        require(limit in 1..256)
+        if (!useKeyset) {
+            val all = rows().filter { it.expiresAt > now }
+            val children = all.filterNot { it.summary }.mapNotNull { it.groupId }.toSet()
+            return all.asSequence().filter {
+                after == null || it.updatedAt < after.updatedAt ||
+                    (it.updatedAt == after.updatedAt && it.id < after.id)
+            }.filterNot { it.summary && !it.held && it.groupId in children }.take(limit).toList()
+        }
+        val cutoff = now - 30 * DAY
+        val before = if (after == null) "" else
+            "AND r.updatedAt<=${after.updatedAt} AND (r.updatedAt<${after.updatedAt} OR r.id<${after.id})"
+        // Only a literal, case-invariant Japanese substring can reject candidates.
+        // Mixed or case-sensitive scripts still use the Kotlin comparison for the full term.
+        val literal = japanese.find(query)?.value
+        val predicate = if (literal == null) "" else """
+            AND (instr(r.label, ?1) OR (r.textAllowed=1 AND (
+                instr(r.title, ?1) OR instr(r.body, ?1) OR
+                (r.heldAt IS NOT NULL AND (instr(r.heldTitle, ?1) OR instr(r.heldBody, ?1)))
+            )))
+        """
+        return read("""
+            SELECT r.* FROM HistoryRow r
+            WHERE (r.heldAt IS NOT NULL OR r.normalExpiry>$now) AND r.createdAt>$cutoff
+              $before $predicate
+              AND (r.summary=0 OR r.heldAt IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM HistoryRow child
+                WHERE child.groupId=r.groupId AND child.summary=0 AND child.createdAt>$cutoff
+                  AND (child.heldAt IS NOT NULL OR child.normalExpiry>$now)
+              ))
+            ORDER BY r.updatedAt DESC, r.id DESC LIMIT $limit
+        """, *listOfNotNull(literal).toTypedArray()) { readHistoryRow() }
+    }
+
+    private val japanese = Regex("[ぁ-ゖァ-ヺ一-鿿ー]+")
+
+    private fun referenceCounts(now: Long) = rows().filter { it.expiresAt > now }
+        .groupBy { it.packageName }.mapValues { (_, entries) ->
+            val shortening = entries.filter { !it.held && it.createdAt <= now - DAY }
+            val held = entries.filter { it.held }
+            HistoryCounts(
+                entries.size, entries.count { it.summary }, held.size, entries.count { it.textAllowed },
+                shortening.size, shortening.count { it.textAllowed }, shortening.count { it.summary },
+                held.count { it.textAllowed }, entries.minOf { it.expiresAt }, held.maxOfOrNull { it.expiresAt },
+                entries.filter { !it.held && it.createdAt > now - DAY }.minOfOrNull { it.createdAt + DAY },
+            )
+        }
+
+    fun counts(now: Long): Map<String, HistoryCounts> = if (!useAggregates) referenceCounts(now) else read("""
+        SELECT packageName, COUNT(*), SUM(summary), COUNT(heldAt), SUM(textAllowed),
+               SUM(heldAt IS NULL AND createdAt<=${now - DAY}),
+               SUM(heldAt IS NULL AND createdAt<=${now - DAY} AND textAllowed=1),
+               SUM(heldAt IS NULL AND createdAt<=${now - DAY} AND summary=1),
+               SUM(heldAt IS NOT NULL AND textAllowed=1),
+               MIN(CASE WHEN heldAt IS NULL THEN normalExpiry ELSE createdAt+${30 * DAY} END),
+               MAX(CASE WHEN heldAt IS NOT NULL THEN createdAt+${30 * DAY} END),
+               MIN(CASE WHEN heldAt IS NULL AND createdAt>${now - DAY} THEN createdAt+$DAY END)
+        FROM HistoryRow WHERE (heldAt IS NOT NULL OR normalExpiry>$now) AND createdAt>${now - 30 * DAY}
+        GROUP BY packageName
+    """) {
+        getString(0) to HistoryCounts(getInt(1), getInt(2), getInt(3), getInt(4), getInt(5),
+            getInt(6), getInt(7), getInt(8), getLong(9), if (isNull(10)) null else getLong(10),
+            if (isNull(11)) null else getLong(11))
+    }.toMap()
+
+    fun configure(days: Int, now: Long) {
+        db.execSQL("DELETE FROM HistoryRow WHERE packageName NOT IN (SELECT packageName FROM Source)")
+        db.execSQL("""
+            UPDATE HistoryRow SET textAllowed=0, title=NULL, body=NULL, truncated=0,
+                heldTitle=NULL, heldBody=NULL, heldTruncated=0
+            WHERE textAllowed=1 AND packageName IN (SELECT packageName FROM Source WHERE textAllowed=0)
+        """)
+        db.execSQL("UPDATE HistoryRow SET normalExpiry=createdAt+? WHERE normalExpiry!=createdAt+?",
+            arrayOf(days * DAY, days * DAY))
+        expire(now, now - 30 * DAY)
+    }
+
+    fun unresolved() = read("SELECT * FROM HistoryRow WHERE active=1 OR unknown=1") { readHistoryRow() }
+
+    fun clear(packageName: String? = null) {
+        if (packageName == null) db.delete("HistoryRow", null, null)
+        else db.delete("HistoryRow", "packageName=?", arrayOf(packageName))
+    }
+
     fun row(id: Long): HistoryRow? =
         read("SELECT * FROM HistoryRow WHERE id=?", id.toString()) { readHistoryRow() }.singleOrNull()
 
@@ -333,12 +467,28 @@ internal class HistoryDao(private val helper: HistoryDatabase) {
         db.insertOrThrow("HistoryGap", null, values(value))
     }
 
+    fun beginGap(at: Long, reason: GapReason) {
+        val open = read("SELECT * FROM HistoryGap WHERE untilAt IS NULL ORDER BY id DESC") { readHistoryGap() }
+        if (open.size == 1 && open.single().reason == reason && open.single().fromAt <= at) return
+        endGap(at)
+        addGap(HistoryGap(fromAt = at, reason = reason))
+    }
+
     fun endGap(now: Long) {
-        db.execSQL("UPDATE HistoryGap SET untilAt=? WHERE untilAt IS NULL", arrayOf(now))
+        db.execSQL("""
+            UPDATE HistoryGap SET untilAt=?, reason=CASE WHEN fromAt>? THEN 'CLOCK' ELSE reason END
+            WHERE untilAt IS NULL
+        """, arrayOf(now, now))
     }
 
     fun expireGaps(old: Long) {
         db.delete("HistoryGap", "untilAt<=?", arrayOf(old.toString()))
+        db.execSQL("UPDATE HistoryGap SET fromAt=? WHERE fromAt<?", arrayOf(old, old))
+        db.execSQL("""
+            UPDATE Consent SET startedAt=MAX(startedAt,?), sessionAt=MAX(sessionAt,?),
+                lastConfirmed=MAX(lastConfirmed,?)
+            WHERE startedAt<? OR sessionAt<? OR lastConfirmed<?
+        """, Array(6) { old })
     }
 
     fun clearGaps() {

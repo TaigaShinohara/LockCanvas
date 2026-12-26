@@ -56,6 +56,21 @@ class CaptureServiceTest {
         service.onNotificationPosted(fresh)
         val id = awaitWrites().rows.single().id
 
+        val preview = store.state.value.revision
+        store.hold(id)
+        assertTrue(awaitWrites().rows.single().held)
+        store.deleteAll(preview)
+        assertTrue(awaitWrites().rows.single().held)
+        store.stop()
+        val stopped = awaitWrites()
+        assertEquals(GapReason.MANUAL, stopped.gaps.single().reason)
+        assertNull(stopped.sessionAt)
+        service.onNotificationPosted(post())
+        assertEquals(id, awaitWrites().rows.single().id)
+        store.start(mapOf(pkg to true), 7)
+        val resumed = awaitWrites()
+        assertEquals(resumed.sessionAt, resumed.gaps.single().untilAt)
+        assertNotNull(resumed.sessionAt)
         store.delete(id)
         assertTrue(awaitWrites().rows.isEmpty())
         service.onNotificationPosted(post())
