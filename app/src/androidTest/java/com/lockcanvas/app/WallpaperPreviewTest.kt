@@ -108,6 +108,8 @@ class WallpaperPreviewTest {
         ui.onNode(hasSetTextAction()).assertTextContains(longText)
         ui.onNodeWithText("キャンセル").performClick()
         ui.onNodeWithContentDescription("戻る").performClick()
+        // First Back closes the text tools, the next one exits the editor.
+        ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("破棄").performClick()
         ui.waitUntil(30_000) { ui.onAllNodesWithText("壁紙を選ぶ").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("壁紙を選ぶ").assertIsDisplayed()

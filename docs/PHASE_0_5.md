@@ -57,3 +57,5 @@ adb -s "$serial" shell cmd notification disallow_listener com.lockcanvas.app.uit
 - debug 単体テスト119件が成功。SQLite のロールバック、期限、保留、再投稿、削除、権限再付与時の再開防止、起動先、ToDo の非表示、壁紙の下書きなどを含む。
 - API 35 では6桁の模擬番号を含む通知が Android によって秘匿され、送信時のタイトルと本文を検索できなかった。OS が返さない内容は復元しない。通常の配達更新シナリオは3桁のサンプルで分離した。
 - API 26〜29 は管理プロファイル判定の制限からシステムユーザーに限定。debug lint はエラー0件、target SDK 35 の警告1件。既存の quick サービスの specialUse 宣言と用途は統合マニフェストで確認。
+- API 35 で HistoryFlowTest は「あとで」保存 → 更新 → 送信元から取消 → 更新前の語で検索 → 元と最新の内容を確認 → 消去キャンセル → 消去確定を通過。CanvasControlsTest は2件成功。壁紙は16種類のロック・ホーム両面、大小時計と通知量、長文と絵文字の編集・取り消し・下書き再開を確認した。
+- debug、device、release の APK で専用証明書を照合。APK の Manifest で通知リスナーの登録は順に1、1、0件。端末版は API 35 で起動を確認した。個人端末の通知は取得していない。
