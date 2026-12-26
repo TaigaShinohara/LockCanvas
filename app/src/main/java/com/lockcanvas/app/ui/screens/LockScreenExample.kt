@@ -15,6 +15,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.nativeCanvas
@@ -77,18 +81,54 @@ private fun WallpaperChoices(labels: List<String>, selectedIndex: Int, onSelect:
     }
 }
 
-internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modifier {
+internal class LockExample(val notifications: MutableState<Int>, val large: MutableState<Boolean>)
+
+@Composable
+internal fun rememberLockExample() = LockExample(
+    rememberSaveable { mutableStateOf(1) },
+    rememberSaveable { mutableStateOf(false) },
+)
+
+@Composable
+internal fun LockExamplePicker(example: LockExample) {
+    WallpaperChoices(listOf("通知なし", "1件", "多数"), example.notifications.value) {
+        example.notifications.value = it
+    }
+    WallpaperChoices(listOf("時計 小", "時計 大"), if (example.large.value) 1 else 0) {
+        example.large.value = it == 1
+    }
+    Text(
+        "架空の通知です。時計・通知・指紋認証・曲名検索の位置は目安です。",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    )
+}
+
+internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String, example: LockExample): Modifier {
     if (mode == WallpaperSurface.ORIGINAL) return this
-    return drawWithCache {
+    val count = when (example.notifications.value) {
+        0 -> 0
+        1 -> 1
+        else -> 4
+    }
+    val large = example.large.value
+    val label = if (mode == WallpaperSurface.HOME) "ホーム画面の例" else {
+        "$time、${if (large) "大きい" else "小さい"}時計、架空の通知${count}件"
+    }
+    return semantics { contentDescription = label }.drawWithCache {
         val w = size.width
         val h = size.height
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
-            textSize = w * 0.17f
+            textSize = w * (if (large) .30f else .17f)
             setShadowLayer(w * 0.02f, 0f, 1f, android.graphics.Color.DKGRAY)
         }
         val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCAFFFFFF.toInt() }
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x70505A70 }
+        val notificationText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF202124.toInt()
+            textSize = w * .041f
+        }
+        val samples = listOf("配達　お届け予定です", "予定　散歩の時間です", "天気　午後は晴れ", "メモ　買い物リスト")
         val song = Paint(paint).apply {
             textSize = w * .038f
             textAlign = Paint.Align.CENTER
@@ -123,11 +163,16 @@ internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String): Modi
                     val baseline = h * PixelLockLayout.songY - (song.ascent() + song.descent()) / 2f
                     canvas.drawText("♫  再生中の曲を確認", x, baseline, song)
                 }
-                canvas.drawText(time, w * .08f, h * .28f, paint)
-                canvas.drawRoundRect(w * .06f, h * .39f, w * .94f, h * .57f, w * .06f, w * .06f, card)
-                canvas.drawCircle(w * .15f, h * .475f, w * .042f, line)
-                canvas.drawRoundRect(w * .24f, h * .435f, w * .56f, h * .46f, 8f, 8f, line)
-                canvas.drawRoundRect(w * .24f, h * .49f, w * .81f, h * .515f, 8f, 8f, line)
+                val clockWidth = paint.measureText(time)
+                if (clockWidth > .86f * w) paint.textSize *= .86f * w / clockWidth
+                val left = if (large) (w - paint.measureText(time)) / 2 else w * .08f
+                canvas.drawText(time, left, h * (if (large) .345f else .28f), paint)
+                repeat(count) { index ->
+                    val top = h * (.39f + .081f * index)
+                    canvas.drawRoundRect(.06f*w, top, .94f*w, top + .073f*h, .045f*w, .045f*w, card)
+                    val baseline = top + .0365f*h - (notificationText.ascent() + notificationText.descent()) / 2f
+                    canvas.drawText(samples[index], .12f*w, baseline, notificationText)
+                }
             }
         }
     }

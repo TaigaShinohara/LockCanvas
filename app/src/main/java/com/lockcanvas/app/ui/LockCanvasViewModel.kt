@@ -48,7 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -182,29 +182,17 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 editorStart = baseline
                 _editorState.update {
                     it.copy(
-                        hasUnsavedChanges = draft != baseline,
+                        hasUnsavedChanges = saved == null || draft != baseline,
                         undoStack = listOf(baseline).filterNot { previous -> previous == draft },
                     )
                 }
             }
             _ready.value = true
-            combine(_route, _editorState) { route, state ->
-                state.design.takeIf { route == ScreenRoute.Editor && state.hasUnsavedChanges }
-            }.distinctUntilChanged().collectLatest { draft ->
-                // Dragging changes the design on every pointer event; writing the
-                // whole preferences file each time kept the disk and the decoders
-                // busy. Save once the edits pause. Clearing the draft stays immediate.
-                if (draft != null) delay(DRAFT_SAVE_DELAY_MS)
-                // A newer draft waits for this write instead of cutting it off.
-                withContext(NonCancellable) {
-                    try {
-                        repository.saveDraft(draft)
-                        if (draft == null) collectUnusedImages()
-                    } catch (_: IOException) {
-                        _snackbarMessages.tryEmit(SnackbarEvent("下書きを保存できませんでした"))
-                    }
+            _editorState.map { it.draft() }
+                .distinctUntilChanged().collectLatest { draft ->
+                    if (draft != null) delay(DRAFT_SAVE_DELAY_MS)
+                    persistCurrentDraft()
                 }
-            }
         }
         collectUnusedImages()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -317,7 +305,12 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         _snackbarMessages.tryEmit(SnackbarEvent("壁紙の設定画面を開けませんでした"))
     }
 
-    fun openHome() = navigateTo(ScreenRoute.Home)
+    fun openHome() = requestNavigation(ScreenRoute.Home)
+
+    private fun requestNavigation(destination: ScreenRoute) {
+        if (_route.value == ScreenRoute.Editor) leaveEditorTo(destination)
+        else navigateTo(destination)
+    }
 
     private fun navigateTo(destination: ScreenRoute) {
         val leavingEditor = _route.value == ScreenRoute.Editor
@@ -329,23 +322,78 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
         if (leavingEditor) collectUnusedImages()
     }
 
-    fun openSettingsInfo() {
-        _route.value = ScreenRoute.SettingsInfo
-    }
+    fun openSettingsInfo() = requestNavigation(ScreenRoute.SettingsInfo)
 
-    fun openTodo() {
-        _route.value = ScreenRoute.Todo
-    }
+    fun openTodo() = requestNavigation(ScreenRoute.Todo)
 
-    fun preview(design: CanvasDesign) = navigateTo(ScreenRoute.Preview(design))
+    fun preview(design: CanvasDesign) = requestNavigation(ScreenRoute.Preview(design))
 
     private var editorOrigin: ScreenRoute.Preview? = null
 
-    fun leaveEditor() = navigateTo(editorOrigin ?: ScreenRoute.Home)
+    // All writes use the same lock as photo imports. Re-read the current state
+    // *after* acquiring it so queued callbacks cannot resurrect a closed draft.
+    private suspend fun persistCurrentDraft() = withContext(NonCancellable) {
+        try {
+            fileOperations.withLock {
+                if (_route.value == ScreenRoute.Editor) repository.saveDraft(_editorState.value.draft())
+            }
+        } catch (_: IOException) {
+            _snackbarMessages.tryEmit(SnackbarEvent("下書きを保存できませんでした。保存を再試行してください"))
+        }
+    }
+
+    fun flushDraft() {
+        if (_route.value == ScreenRoute.Editor) viewModelScope.launch { persistCurrentDraft() }
+    }
+
+    fun leaveEditor() = leaveEditorTo(editorOrigin ?: ScreenRoute.Home)
+
+    private fun leaveEditorTo(destination: ScreenRoute) = saveOnce {
+        fileOperations.withLock {
+            val state = _editorState.value
+            repository.saveDraft(state.draft())
+            if (state.design == _editorState.value.design) navigateTo(destination)
+        }
+    }
+
+    fun resumeDraft() {
+        if (_editorState.value.hasUnsavedChanges) {
+            editorOrigin = _route.value as? ScreenRoute.Preview
+            editorSession++
+            _route.value = ScreenRoute.Editor
+        }
+    }
+
+    fun discardEditor() = discardEditor { navigateTo(editorOrigin ?: ScreenRoute.Home) }
+
+    fun discardEditor(continueEditing: () -> Unit) = resolveDraft(false, continueEditing)
+
+    fun saveDraftCopy(continueEditing: () -> Unit) = resolveDraft(true, continueEditing)
+
+    private fun resolveDraft(saveCopy: Boolean, continueEditing: () -> Unit) = saveOnce {
+        val origin = _route.value
+        fileOperations.withLock {
+            val draft = _editorState.value.draft() ?: return@withLock
+            if (saveCopy) {
+                val saved = repository.saveDesign(draft.asDraftCopy(), draftId = draft.id)
+                _snackbarMessages.tryEmit(SnackbarEvent("「${saved.name}」を保存しました"))
+            } else {
+                repository.saveDraft(null)
+            }
+            if (_editorState.value.design != draft) return@withLock
+            _editorState.value = EditorUiState()
+            if (_route.value == origin) continueEditing()
+            collectUnusedImages()
+        }
+    }
 
     private var editorStart: CanvasDesign? = null
 
     fun openEditor(design: CanvasDesign, isNew: Boolean = false) {
+        if (_editorState.value.hasUnsavedChanges) {
+            resumeDraft()
+            return
+        }
         editorStart = design
         editorOrigin = _route.value as? ScreenRoute.Preview
         editorSession++
@@ -373,6 +421,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun restorePrevious(version: SavedVersion) = saveOnce {
+        if (_editorState.value.draft()?.id == version.design.id) {
+            _snackbarMessages.tryEmit(SnackbarEvent("先に下書きを保存するか破棄してください"))
+            return@saveOnce
+        }
         val restored = repository.restorePrevious(version.design.id, version)
         if (restored == null) {
             _snackbarMessages.tryEmit(SnackbarEvent("前の保存内容が見つかりません"))
@@ -472,6 +524,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun deleteSavedDesign(designId: String) {
+        if (_editorState.value.draft()?.id == designId) {
+            _snackbarMessages.tryEmit(SnackbarEvent("先に下書きを保存するか破棄してください"))
+            return
+        }
         viewModelScope.launch {
             repository.deleteDesign(designId)
             collectUnusedImages()
@@ -480,7 +536,11 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun resetToPresets() {
-        viewModelScope.launch {
+        saveOnce {
+            if (_editorState.value.hasUnsavedChanges) {
+                _snackbarMessages.tryEmit(SnackbarEvent("先に壁紙の下書きを保存するか破棄してください"))
+                return@saveOnce
+            }
             repository.resetToPresets()
             collectUnusedImages()
             _snackbarMessages.tryEmit(SnackbarEvent("初期プリセットに戻しました"))
@@ -508,7 +568,10 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             refreshWallpaperStatus()
             if (!state.hasUnsavedChanges && state.design.id in PresetDesigns.ids && launchPicker != null) {
                 if (repository.selectWallpaper(state.design.id, wallpaperInUse())) {
-                    preview(state.design)
+                    fileOperations.withLock {
+                        repository.saveDraft(null)
+                        navigateTo(ScreenRoute.Preview(state.design))
+                    }
                     finishApply(launchPicker)
                 } else {
                     _snackbarMessages.tryEmit(SnackbarEvent("デザインが見つかりません"))
@@ -520,12 +583,15 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                 wallpaperInUse = _isWallpaperActive.value || _homeActive.value,
                 apply = launchPicker != null,
             )
-            val saved = repository.saveDesign(
-                target, activate = launchPicker != null, draftId = state.design.id, wallpaperInUse = wallpaperInUse(),
-            )
-            if (session != editorSession || _editorState.value.design != state.design) return@saveOnce
-            _editorState.update { it.copy(hasUnsavedChanges = false) }
-            preview(saved)
+            val saved = fileOperations.withLock {
+                val result = repository.saveDesign(
+                    target, activate = launchPicker != null, draftId = state.design.id, wallpaperInUse = wallpaperInUse(),
+                )
+                if (session != editorSession || _editorState.value.design != state.design) return@saveOnce
+                _editorState.update { it.copy(hasUnsavedChanges = false) }
+                navigateTo(ScreenRoute.Preview(result))
+                result
+            }
             if (launchPicker != null) finishApply(launchPicker)
             else _snackbarMessages.tryEmit(SnackbarEvent("「${saved.name}」を保存しました"))
         }
@@ -863,6 +929,8 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
                             else next.copy(activeTab = EditorToolTab.EDIT)
                         }
                     }
+                    // Persist file references before allowing a second operation.
+                    repository.saveDraft(_editorState.value.draft())
                 }
             }
             collectUnusedImages()
@@ -1019,7 +1087,7 @@ class LockCanvasViewModel(application: Application) : AndroidViewModel(applicati
             fileOperations.withLock {
                 val stored = runCatching { repository.imageReferences() }.getOrNull() ?: return@withLock
                 val editor = _editorState.value
-                val openDesigns = if (_route.value == ScreenRoute.Editor) {
+                val openDesigns = if (_route.value == ScreenRoute.Editor || editor.hasUnsavedChanges) {
                     editor.undoStack + editor.redoStack + editor.design +
                         listOfNotNull(gestureStartDesign, inspectorStart)
                 } else {

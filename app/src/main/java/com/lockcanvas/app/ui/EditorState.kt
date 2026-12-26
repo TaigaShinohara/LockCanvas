@@ -392,3 +392,8 @@ internal fun emptyDesign(designs: List<CanvasDesign>): CanvasDesign {
     val number = generateSequence(1) { it + 1 }.first { "マイデザイン $it" !in names }
     return CanvasDesign(id = "design_${UUID.randomUUID()}", name = "マイデザイン $number")
 }
+
+internal fun EditorUiState.draft(): CanvasDesign? = design.takeIf { hasUnsavedChanges }
+
+internal fun CanvasDesign.asDraftCopy(): CanvasDesign =
+    copy(id = "design_${UUID.randomUUID()}", name = "$name（コピー）")

@@ -99,6 +99,8 @@
             </intent-filter>
         </receiver>
 
+        <activity android:name=".TodoListActivity" android:exported="false" />
+
         <activity
             android:name=".quick.QuickAddTodoActivity"
             android:exported="false"

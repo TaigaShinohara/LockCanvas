@@ -3,6 +3,8 @@ package com.lockcanvas.app.ui
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.lockcanvas.app.data.DesignRepository
 import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.ImageElement
+import com.lockcanvas.app.data.LockCanvasJson
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -72,5 +74,47 @@ class WallpaperFlowTest {
         assertEquals(aurora, edit.saveTarget(aurora.id, wallpaperInUse = true, apply = true))
         assertEquals(aurora, edit.saveTarget(aurora.id, wallpaperInUse = false, apply = false))
         assertEquals(aurora, edit.saveTarget(moon.id, wallpaperInUse = true, apply = false))
+    }
+
+    @Test
+    fun interruptedPhotoEditSurvivesOtherWallpaperAndAtomicCopySave() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("photo.preferences_pb")
+        }
+        val repository = DesignRepository(store)
+        val saved = repository.saveDesign(moon, activate = true)
+        repository.saveDesign(aurora)
+        val photo = ImageElement("image", uriString = "file:///photo.jpg", cropX = .3f,
+            cropY = .6f, cropZoom = 2f, topShade = .5f)
+        val edit = EditorReducer.setBackgroundImage(EditorUiState(design = saved), photo)
+        repository.saveDraft(edit.draft())
+        assertTrue(repository.selectWallpaper(aurora.id))
+        val reopened = DesignRepository(store)
+        assertEquals(edit.design, reopened.readDraft())
+        assertTrue(photo.uriString in reopened.imageReferences())
+        val copy = reopened.saveDesign(edit.design.asDraftCopy(), draftId = saved.id)
+        assertNotEquals(saved.id, copy.id)
+        assertNull(reopened.readDraft())
+        assertEquals(aurora.id, reopened.activeDesignFlow.first().id)
+        assertTrue(saved in reopened.designsFlow.first())
+        assertEquals(edit.design.elements, copy.elements)
+        assertTrue(photo.uriString in reopened.imageReferences())
+    }
+
+    @Test
+    fun discardReleasesOnlyDraftPhotosAndOldPhotosKeepCenteredCrop() = runTest {
+        val repository = DesignRepository(PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("discard.preferences_pb")
+        })
+        val original = LockCanvasJson.decodeFromString<ImageElement>("""{"id":"img","uriString":"file:///old.jpg"}""")
+        assertEquals(ImageElement("img", uriString = original.uriString), original)
+        val saved = repository.saveDesign(moon.copy(elements = listOf(original)))
+        val replacement = original.copy(uriString = "file:///new.jpg")
+        repository.saveDraft(saved.copy(elements = listOf(replacement)))
+        assertTrue(replacement.uriString in repository.imageReferences())
+        repository.saveDraft(null)
+        assertNull(repository.readDraft())
+        assertFalse(replacement.uriString in repository.imageReferences())
+        assertTrue(original.uriString in repository.imageReferences())
     }
 }

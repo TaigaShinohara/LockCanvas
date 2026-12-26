@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +112,10 @@ fun HomeScreen(
     homeActive: Boolean,
     pendingId: String?,
     saving: Boolean,
+    pendingDraft: CanvasDesign?,
+    onResumeDraft: () -> Unit,
+    onDiscardDraft: (() -> Unit) -> Unit,
+    onSaveDraft: (() -> Unit) -> Unit,
     onCreateNewClick: () -> Unit,
     onOpenEditor: (CanvasDesign) -> Unit,
     onDuplicateDesign: (String) -> Unit,
@@ -122,6 +128,35 @@ fun HomeScreen(
     val thumbnailRenderer = remember(context) { CanvasSceneRenderer(context.applicationContext) }
     DisposableEffect(thumbnailRenderer) {
         onDispose { thumbnailRenderer.clearImageCache() }
+    }
+
+    var pendingEdit by remember(preview?.id) { mutableStateOf<(() -> Unit)?>(null) }
+    val requestEdit: () -> Unit = {
+        when {
+            pendingDraft != null && pendingDraft.id == preview?.id -> onResumeDraft()
+            pendingDraft != null -> pendingEdit = if (preview == null) onCreateNewClick else ({ onOpenEditor(preview) })
+            preview != null -> onOpenEditor(preview)
+            else -> onCreateNewClick()
+        }
+    }
+    pendingEdit?.let { proceed ->
+        if (pendingDraft != null) AlertDialog(
+            onDismissRequest = { if (!saving) pendingEdit = null },
+            title = { Text("「${pendingDraft.name}」の下書きがあります") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("下書きは1件だけ残せます。保存すると別の作品になります。")
+                    TextButton(onClick = onResumeDraft, enabled = !saving) { Text("続きに戻る") }
+                    TextButton(onClick = { pendingEdit = null; onSaveDraft(proceed) }, enabled = !saving) { Text("保存して進む") }
+                    TextButton(onClick = { pendingEdit = null; onDiscardDraft(proceed) }, enabled = !saving) {
+                        Text("破棄して進む", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingEdit = null }, enabled = !saving) { Text("キャンセル") }
+            },
+        )
     }
 
     var pendingDeleteDesign by remember { mutableStateOf<CanvasDesign?>(null) }
@@ -199,6 +234,7 @@ fun HomeScreen(
     if (preview != null) {
         BackHandler { if (!saving) onBack() }
         var mode by rememberSaveable(preview.id) { mutableStateOf(WallpaperSurface.LOCK) }
+        val example = rememberLockExample()
         val applied = isWallpaperActive && preview.id == activeDesignId
         val retry = !isWallpaperActive && preview.id == pendingId
         var confirmFirstWallpaper by rememberSaveable(preview.id) { mutableStateOf(false) }
@@ -243,7 +279,7 @@ fun HomeScreen(
                 artwork = {
                     Canvas(
                         Modifier.fillMaxHeight().aspectRatio(PixelLockLayout.previewAspect).clip(MaterialTheme.shapes.large)
-                            .surfaceExample(mode, snapshot.timeText),
+                            .surfaceExample(mode, snapshot.timeText, example),
                     ) {
                         drawIntoCanvas { canvas ->
                             thumbnailRenderer.drawScene(
@@ -258,6 +294,7 @@ fun HomeScreen(
                 },
             ) {
                 SurfacePicker(mode) { mode = it }
+                if (mode == WallpaperSurface.LOCK) LockExamplePicker(example)
                 Text(
                     if (applied) "ロック画面に設定済み" else wallpaperHint(homeActive, isWallpaperActive),
                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
@@ -289,7 +326,7 @@ fun HomeScreen(
                         onUndoWallpaperSwitch(activeDesignId, previousWallpaper.id)
                     }
                 }
-                TextButton(onClick = { onOpenEditor(preview) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = requestEdit, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                     Text("自分好みに編集する")
                 }
             }
@@ -344,9 +381,17 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (pendingDraft != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "resume_draft") {
+                    Button(onClick = onResumeDraft, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("下書き「${pendingDraft.name}」の続きに戻る")
+                    }
+                }
+            }
             item(span = { GridItemSpan(maxLineSpan) }, key = "new_design") {
                 FilledTonalButton(
-                    onClick = onCreateNewClick,
+                    onClick = requestEdit,
+                    enabled = !saving,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {

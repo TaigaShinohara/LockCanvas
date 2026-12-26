@@ -23,3 +23,6 @@ dependencyResolutionManagement {
 rootProject.name = "LockCanvas"
 include(":app")
 include(":baselineprofile")
+
+// Isolated mock senders are never part of a normal app build.
+if (providers.gradleProperty("notificationFixtures").isPresent) include(":fixture")

@@ -57,8 +57,10 @@ object QuickNotifications {
             hasPostPermission(context)
 
     /** Starts or stops everything according to the current opt-in state. Safe to call repeatedly. */
+    @Synchronized
     fun sync(context: Context) {
         val app = context.applicationContext
+        notificationManager(app)?.cancel(ID_TODO)
         val service = Intent(app, QuickNotificationService::class.java)
         if (isEnabled(app)) {
             try {
@@ -201,6 +203,22 @@ object QuickNotifications {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
+        val list = PendingIntent.getActivity(
+            context, 14, Intent(context, com.lockcanvas.app.TodoListActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Some devices show private notifications in full. Do not include private
+        // strings or mutable actions in the original notification in this mode.
+        if (!model.contentOnLockScreen) return NotificationCompat.Builder(context, CHANNEL_TODO)
+            .setSmallIcon(R.drawable.ic_tile_todo)
+            .setContentTitle(title)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setContentIntent(list)
+            .build()
+
         val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
         model.shown.forEach { inbox.addLine("☐ ${it.title}") }
         if (model.hiddenCount > 0) {
@@ -215,7 +233,7 @@ object QuickNotifications {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(openAppPending(context))
+            .setContentIntent(list)
             .setVisibility(
                 if (model.contentOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
                 else NotificationCompat.VISIBILITY_PRIVATE,
@@ -246,6 +264,7 @@ object QuickNotifications {
     }
 
     /** Posts, updates or removes the ToDo notification for [todos]. */
+    @Synchronized
     fun postTodo(context: Context, todos: List<TodoItem>) {
         val nm = notificationManager(context) ?: return
         if (!isEnabled(context)) {

@@ -210,6 +210,11 @@ data class ImageElement(
     val heightFraction: Float = 0.20f,
     val cornerRadiusDp: Float = 18f,
     override val fx: ElementFx = ElementFx.NONE,
+    // Defaults preserve the original centered cover crop for older designs.
+    val cropX: Float = .5f,
+    val cropY: Float = .5f,
+    val cropZoom: Float = 1f,
+    val topShade: Float = 0f,
 ) : CanvasElement()
 
 @Serializable

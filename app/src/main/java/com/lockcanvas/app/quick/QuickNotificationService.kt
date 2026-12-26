@@ -44,6 +44,9 @@ class QuickNotificationService : Service() {
         } else 0
         try {
             // Must be called promptly after startForegroundService, even if we stop right away.
+            // The merged manifest declares specialUse and PROPERTY_SPECIAL_USE_FGS_SUBTYPE
+            // in the main source set. Lint checks the recording overlay in isolation.
+            @Suppress("ForegroundServiceType")
             ServiceCompat.startForeground(this, QuickNotifications.ID_MAIN, QuickNotifications.buildMain(this), type)
         } catch (_: RuntimeException) {
             stopSelf()

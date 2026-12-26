@@ -1,3 +1,7 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,7 +10,34 @@ plugins {
     id("androidx.baselineprofile")
 }
 
+val keyRoot = rootProject.projectDir
+val keystoreFile = keyRoot.resolve(".local/LockCanvas.keystore")
+val propsFile = keyRoot.resolve(".local/signing.properties")
+if (!keystoreFile.isFile || !propsFile.isFile) {
+    throw GradleException("Refusing to build: signing key not found. Restore it from 1Password.")
+}
+val signingProps = Properties().apply { propsFile.inputStream().use { load(it) } }
+val expectedCertSha256 = "4ad067400e9af7292deaba21da9a25c2d22f8883556c13a507ef9d21ab033333"
+val actualCertSha256 = KeyStore.getInstance("PKCS12").run {
+    keystoreFile.inputStream().use { load(it, signingProps.getProperty("storePassword").toCharArray()) }
+    val cert = getCertificate(signingProps.getProperty("keyAlias"))
+        ?: throw GradleException("Refusing to build: signing key alias not found.")
+    MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+}
+if (actualCertSha256 != expectedCertSha256) {
+    throw GradleException("Refusing to build: signing certificate is $actualCertSha256, expected $expectedCertSha256.")
+}
+
 android {
+    signingConfigs {
+        create("persistent") {
+            storeFile = keystoreFile
+            storePassword = signingProps.getProperty("storePassword")
+            keyAlias = signingProps.getProperty("keyAlias")
+            keyPassword = signingProps.getProperty("keyPassword")
+        }
+    }
+
     namespace = "com.lockcanvas.app"
     compileSdk = 35
 
@@ -14,8 +45,8 @@ android {
         applicationId = "com.lockcanvas.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.2.0"
+        versionCode = 12
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,12 +55,14 @@ android {
     // wallpaper owner, whose engine must stay bound during editor tests.
     testBuildType = "uiTest"
     buildTypes {
+        debug { signingConfig = signingConfigs.getByName("persistent") }
         create("uiTest") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".uitest"
             matchingFallbacks += "debug"
         }
         release {
+            signingConfig = signingConfigs.getByName("persistent")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -37,6 +70,15 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("device") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
+    }
+
+    // Public release has no notification listener or history tile.
+    listOf("debug", "uiTest", "device").forEach {
+        sourceSets.getByName(it).manifest.srcFile("src/recording/AndroidManifest.xml")
     }
 
     compileOptions {
@@ -100,13 +142,4 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     add("uiTestImplementation", "androidx.compose.ui:ui-test-manifest")
-}
-
-// The Baseline Profile plugin builds a "nonMinifiedRelease" copy of release to
-// profile on a device. Release has no signing config here, so sign that copy
-// with the debug key; it is only ever installed for profiling.
-androidComponents {
-    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
-        variant.signingConfig?.setConfig(android.signingConfigs.getByName("debug"))
-    }
 }
