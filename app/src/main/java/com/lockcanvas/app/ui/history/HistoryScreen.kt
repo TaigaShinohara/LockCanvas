@@ -89,11 +89,12 @@ fun HistoryScreen(onBack: () -> Unit, openSettings: Boolean = false) {
 @Composable
 private fun HistoryContent(store: CaptureStore, session: HistorySession, onBack: () -> Unit) {
     val state by store.state.collectAsStateWithLifecycle()
-    val now by produceState(System.currentTimeMillis(), state.rows) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.rows) {
         while (true) {
-            value = System.currentTimeMillis()
-            val expiry = state.rows.filter { it.expiresAt > value }.minOfOrNull { it.expiresAt }
-            delay(((expiry ?: Long.MAX_VALUE) - value).coerceIn(1L, 30_000L))
+            now = System.currentTimeMillis()
+            val expiry = state.rows.filter { it.expiresAt > now }.minOfOrNull { it.expiresAt }
+            delay(((expiry ?: Long.MAX_VALUE) - now).coerceIn(1L, 30_000L))
         }
     }
     val rows = remember(state.rows, now) {

@@ -50,7 +50,9 @@ class HistoryFlowTest {
         ui.runOnIdle {
             assertTrue(ui.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         }
-        val id = 824301
+        // Android 15 masked the six-digit sample as sensitive content.
+        // This scenario needs an ordinary delivery notification with a readable title.
+        val id = 824
         try {
             ui.onNodeWithText("記録の設定").performClick()
             show("同意して記録対象の選択へ").performClick()
@@ -89,8 +91,9 @@ class HistoryFlowTest {
             send("remove", id)
             store.stop()
             ui.waitUntil(10_000) { !store.state.value.recording }
-            store.state.value.rows.filter { it.packageName == fixture && it.body == "サンプル $id" }
-                .forEach { store.delete(it.id) }
+            // The isolated store was empty before this test. A system-redacted
+            // notification may not contain the fixture body.
+            store.deleteApp(fixture)
             ui.waitUntil(10_000) { store.state.value.allRows.isEmpty() }
             store.configure(initial.targets, initial.days)
             ui.waitUntil(10_000) { store.state.value.targets == initial.targets }

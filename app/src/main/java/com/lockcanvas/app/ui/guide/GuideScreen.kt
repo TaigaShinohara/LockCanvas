@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
@@ -33,7 +34,7 @@ import com.lockcanvas.app.model.ShowcasePresets
 
 private enum class Guide(val title: String, val icon: ImageVector) {
     Sound("音や振動を減らす", Icons.Outlined.NotificationsOff),
-    First("一通目から静かにする", Icons.Outlined.VolumeOff),
+    First("一通目から静かにする", Icons.AutoMirrored.Outlined.VolumeOff),
     Burst("連続するときだけ抑える", Icons.Outlined.NotificationsPaused),
     Modes("時間帯で切り替える", Icons.Outlined.Bedtime),
     Display("時計や通知を見やすくする", Icons.Outlined.LockClock),

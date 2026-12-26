@@ -50,11 +50,11 @@ private data class Session(
 
 /** Single writer. Permission changes invalidate callbacks synchronously, even
  * while the DB thread is busy. Only immutable, bounded fields enter its queue. */
-class CaptureStore private constructor(private val app: Context) {
+class CaptureStore private constructor(private val app: android.app.Application) {
     companion object {
         @Volatile private var instance: CaptureStore? = null
         fun get(context: Context): CaptureStore = instance ?: synchronized(this) {
-            instance ?: CaptureStore(context.applicationContext).also { instance = it }
+            instance ?: CaptureStore(context.applicationContext as android.app.Application).also { instance = it }
         }
     }
 
@@ -80,7 +80,9 @@ class CaptureStore private constructor(private val app: Context) {
     private fun access() = runCatching {
         val users = requireNotNull(app.getSystemService(UserManager::class.java))
         val component = ComponentName(app, CaptureService::class.java)
-        users.isUserUnlocked && !users.isManagedProfile && if (Build.VERSION.SDK_INT >= 27) {
+        // Earlier versions cannot identify a managed profile with this API.
+        val personal = if (Build.VERSION.SDK_INT >= 30) !users.isManagedProfile else users.isSystemUser
+        users.isUserUnlocked && personal && if (Build.VERSION.SDK_INT >= 27) {
             requireNotNull(app.getSystemService(NotificationManager::class.java))
                 .isNotificationListenerAccessGranted(component)
         } else {
