@@ -71,6 +71,17 @@ private fun Activity.openNotificationSettings(row: HistoryRow, channel: String?)
 }
 
 @Composable
+internal fun QuietShortcut(store: CaptureStore, row: HistoryRow) {
+    val activity = checkNotNull(LocalActivity.current)
+    var message by remember(row.id) { mutableStateOf<String?>(null) }
+    TextButton(onClick = {
+        // Recheck the live notification at tap time. Never persist its channel ID.
+        message = activity.openNotificationSettings(row, store.channel(row.id))
+    }) { Text("音・振動の設定") }
+    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
 internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long) {
     val activity = checkNotNull(LocalActivity.current)
     var confirm by remember { mutableStateOf(false) }
@@ -106,9 +117,7 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long)
         Text("音や振動を減らす", style = MaterialTheme.typography.titleMedium)
         Text("サイレントにすると同じ種類の通知すべてに影響します。通知をオフにすると履歴にも残らないことがあります。広告と配達が同じ種類なら、アプリ内で送信元ごとの設定を確認してください。")
         Text("元に戻すには、同じ設定で「デフォルト」を選びます。")
-        OutlinedButton(onClick = {
-            message = activity.openNotificationSettings(row, store.channel(row.id))
-        }) { Text("通知設定を開く") }
+        QuietShortcut(store, row)
         TextButton(onClick = { confirm = true }) { Text("この記録を消去", color = MaterialTheme.colorScheme.error) }
     }
     if (confirm) ConfirmRemoval("この記録1件" + if (row.held) "（あとでを含む）" else "", { confirm = false }) {

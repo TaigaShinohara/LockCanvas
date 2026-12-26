@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -235,6 +237,25 @@ fun HomeScreen(
         BackHandler { if (!saving) onBack() }
         var mode by rememberSaveable(preview.id) { mutableStateOf(WallpaperSurface.LOCK) }
         val example = rememberLockExample()
+        var expanded by rememberSaveable(preview.id) { mutableStateOf(false) }
+        val drawPreview: DrawScope.() -> Unit = {
+            drawIntoCanvas { canvas ->
+                thumbnailRenderer.drawScene(
+                    canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
+                    design = preview, snapshot = snapshot.withLiveSeconds(), surface = mode,
+                    animationTimeSec = clock.floatValue + 1.2f, selectedElementId = null,
+                    showSafeAreaGuides = false, showChargingAnimation = chargingAnimationEnabled,
+                )
+            }
+        }
+        if (expanded) {
+            PreviewZoom(
+                onClose = { expanded = false },
+                modifier = Modifier.surfaceExample(mode, snapshot.timeText, example),
+                draw = drawPreview,
+            )
+            return
+        }
         val applied = isWallpaperActive && preview.id == activeDesignId
         val retry = !isWallpaperActive && preview.id == pendingId
         var confirmFirstWallpaper by rememberSaveable(preview.id) { mutableStateOf(false) }
@@ -259,6 +280,7 @@ fun HomeScreen(
                         )
                     },
                     actions = {
+                        TextButton(onClick = { expanded = true }) { Text("全画面") }
                         if (preview.id in restorableIds) {
                             TextButton(onClick = { restoreTarget = preview }, enabled = !saving) {
                                 Text(if (preview.id in restoredIds) "復元を取り消す" else "前の保存に戻す")
@@ -279,17 +301,10 @@ fun HomeScreen(
                 artwork = {
                     Canvas(
                         Modifier.fillMaxHeight().aspectRatio(PixelLockLayout.previewAspect).clip(MaterialTheme.shapes.large)
+                            .clickable(onClickLabel = "全画面で確認") { expanded = true }
                             .surfaceExample(mode, snapshot.timeText, example),
-                    ) {
-                        drawIntoCanvas { canvas ->
-                            thumbnailRenderer.drawScene(
-                                canvas = canvas.nativeCanvas, width = size.width.toInt(), height = size.height.toInt(),
-                                design = preview, snapshot = snapshot.withLiveSeconds(), surface = mode,
-                                animationTimeSec = clock.floatValue + 1.2f, selectedElementId = null,
-                                showSafeAreaGuides = false, showChargingAnimation = chargingAnimationEnabled,
-                            )
-                        }
-                    }
+                        onDraw = drawPreview,
+                    )
                     SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
                 },
             ) {

@@ -136,6 +136,16 @@ internal fun GuideScreen(
                             Choice(entry.title, entry.icon) { page = entry }
                         }
                     }
+                    if (current == Guide.Sound) {
+                        var failed by remember { mutableStateOf(false) }
+                        Text("音が気になるアプリが分かるなら、通知の種類を選んで「サイレント」に。配達も同じ種類なら一緒に静かになります。戻すには「デフォルト」を選びます。",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Button(onClick = {
+                            track(Guide.First)
+                            failed = !openSettings(context, Guide.First)
+                        }) { Text("アプリ別の通知設定を開く") }
+                        if (failed) Text("端末の設定で「アプリの通知」を検索してください。")
+                    }
                     if (current == Guide.Shortcuts) {
                         Text("同じ操作をいくつも置くと通知欄が狭くなります。まずは今あるボタンを確認しましょう。")
                     }

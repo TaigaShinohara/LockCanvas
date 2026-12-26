@@ -29,36 +29,46 @@ internal fun PreviewZoom(
 ) {
     var zoom by remember { mutableFloatStateOf(if (focus == null) 1f else 3f) }
     var center by remember { mutableStateOf(Offset(focus?.xFraction ?: .5f, focus?.yFraction ?: .5f)) }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { zoom = 1f; center = Offset(.5f, .5f) }) { Text("全体") }
-                TextButton(onClick = { zoom = (zoom + 1f).coerceAtMost(6f) }) { Text("拡大＋") }
-                TextButton(onClick = onClose) { Text("閉じる") }
-            }
-            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
-                Canvas(
-                    Modifier.aspectRatio(PixelLockLayout.previewAspect)
-                        .graphicsLayer {
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = (.5f - center.x) * size.width * zoom
-                            translationY = (.5f - center.y) * size.height * zoom
-                            clip = true
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+    )) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).clipToBounds(),
+            contentAlignment = Alignment.Center) {
+            // Match the actual portrait viewport. Preserve portrait composition in landscape.
+            val viewport = if (maxHeight > maxWidth) Modifier.fillMaxSize()
+                else Modifier.aspectRatio(PixelLockLayout.previewAspect)
+            Canvas(
+                viewport
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = (.5f - center.x) * size.width * zoom
+                        translationY = (.5f - center.y) * size.height * zoom
+                        clip = true
+                    }
+                    .then(modifier)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, scale, _ ->
+                            zoom = (zoom * scale).coerceIn(1f, 6f)
+                            val edge = .5f / zoom
+                            center = Offset(
+                                (center.x - pan.x / size.width / zoom).coerceIn(edge, 1f - edge),
+                                (center.y - pan.y / size.height / zoom).coerceIn(edge, 1f - edge),
+                            )
                         }
-                        .then(modifier)
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, scale, _ ->
-                                zoom = (zoom * scale).coerceIn(1f, 6f)
-                                val edge = .5f / zoom
-                                center = Offset(
-                                    (center.x - pan.x / size.width / zoom).coerceIn(edge, 1f - edge),
-                                    (center.y - pan.y / size.height / zoom).coerceIn(edge, 1f - edge),
-                                )
-                            }
-                        },
-                    onDraw = draw,
-                )
+                    },
+                onDraw = draw,
+            )
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 8.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = .94f),
+            ) {
+                Row {
+                    TextButton(onClick = { zoom = 1f; center = Offset(.5f, .5f) }) { Text("全体") }
+                    TextButton(onClick = { zoom = (zoom + 1f).coerceAtMost(6f) }, enabled = zoom < 6f) { Text("拡大＋") }
+                    TextButton(onClick = onClose) { Text("閉じる") }
+                }
             }
         }
     }

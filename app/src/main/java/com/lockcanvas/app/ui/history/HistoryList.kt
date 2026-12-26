@@ -182,6 +182,10 @@ internal fun HistoryList(
                 if (rows.isNotEmpty() || state.recording) StandardHistory()
             }
         }
+        if (shown.isNotEmpty()) item("quiet-help") {
+            Text("「音・振動の設定」で同じ種類の通知をまとめてサイレントにできます。配達なども含まれる場合はご注意ください。元に戻すには「デフォルト」を選びます。",
+                style = MaterialTheme.typography.bodySmall)
+        }
         itemsIndexed(shown, key = { _, row -> row.id }) { index, row ->
             if (shown.getOrNull(index - 1)?.updatedAt?.date() != row.updatedAt.date()) {
                 Text(row.updatedAt.date().name(today), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
@@ -200,7 +204,10 @@ internal fun HistoryList(
                         Text("保存内容だけでは区別できません", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                HoldButton(store, row, now)
+                FlowRow(Modifier.padding(horizontal = 8.dp)) {
+                    HoldButton(store, row, now)
+                    QuietShortcut(store, row)
+                }
             }
         }
     }

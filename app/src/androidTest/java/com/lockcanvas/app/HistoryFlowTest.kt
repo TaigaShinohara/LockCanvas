@@ -55,6 +55,11 @@ class HistoryFlowTest {
         val id = 824
         try {
             ui.onNodeWithText("記録の設定").performClick()
+            ui.onNodeWithText("今はしない").assertIsDisplayed().performClick()
+            assertTrue(!store.state.value.recording)
+            ui.onNodeWithText("記録の設定").performClick()
+            ui.onNodeWithText("保存する情報と消し方").performClick()
+            show("説明を閉じる").performClick()
             show("同意して記録対象の選択へ").performClick()
             if (fixture !in initial.targets) show("模擬配送").performClick()
             if (initial.targets[fixture] != true) show("タイトルと本文も保存").performClick()
@@ -65,6 +70,8 @@ class HistoryFlowTest {
 
             send("delivery", id)
             ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.title == "本日配達予定" }
+            show("音・振動の設定").assertHasClickAction()
+            assertEquals("quiet-delivery", store.channel(store.state.value.rows.single().id))
             show("あとで（", partial = true).performClick()
             ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.heldTitle == "本日配達予定" }
             send("update", id)
@@ -72,6 +79,7 @@ class HistoryFlowTest {
             send("remove", id)
             ui.waitUntil(10_000) { store.state.value.rows.singleOrNull()?.reason != null }
 
+            assertEquals(null, store.channel(store.state.value.rows.single().id))
             show("あとで").performClick()
             ui.onNode(hasSetTextAction()).performTextInput("該当なし")
             show("この条件の記録はありません").assertIsDisplayed()
