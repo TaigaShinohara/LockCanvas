@@ -1,5 +1,7 @@
 package com.lockcanvas.app.engine
 
+import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.ui.screens.changesFrom
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -39,6 +41,28 @@ class LockReadabilityTest {
             "photo", uriString = Uri.fromFile(file).toString(), zIndex = -10,
             widthFraction = 1f, heightFraction = 1f, cornerRadiusDp = 0f,
         )
+    }
+
+    @Test fun auroraKeepsDateAndBatteryReadableBesidePixelSensor() {
+        val renderer = CanvasSceneRenderer(RuntimeEnvironment.getApplication())
+        val original = PresetDesigns.defaultDesign()
+        for (level in listOf(9, 15, 80, 100)) {
+            val data = DynamicDataSnapshot.sample(batteryPercent = level, isCharging = level == 100)
+                .copy(monthOfYear = 12, dayOfMonth = 27)
+            fun inspect(design: CanvasDesign) = inspectLock(renderer, design, data, 720, 1606, pixel = true) {
+                it * 1080f / 2.625f / 1.3f
+            }
+            val result = inspect(original)
+            assertEquals(setOf("min_date", "min_status"), result.readings.map { it.id }.toSet())
+            assertTrue(result.readings.toString(), result.readings.all { !it.small && (it.contrast ?: 0.0) >= 4.5 })
+            assertFalse(result.clipped)
+            assertEquals(6, result.overlaps.size)
+            assertTrue(result.overlaps.toString(), result.overlaps.values.all { it.isEmpty() })
+            val roomy = inspect(original.copy(roomyLockContent = true))
+            assertTrue(roomy.changesFrom(result).second.any { "通知" in it })
+            assertTrue(result.changesFrom(roomy).first.any { "通知" in it })
+        }
+        renderer.clearImageCache()
     }
 
     @Test fun limitsUseRenderedPlacementAndSampledBackdrop() {
@@ -112,7 +136,7 @@ class LockReadabilityTest {
                             assertEquals(condition.count > 0, cards.isNotEmpty())
                             assertTrue(example.regions.any { it.part == LockPart.AUTH })
                             assertFalse("No overlay at $time $condition", frame.sameAs(scene))
-                            val hits = example.regions.filter { region -> probe.painted.any { it.intersects(region.area) } }
+                            val hits = example.regions.filter { region -> probe.painted.any { it.second.intersects(region.area) } }
                             if (condition.count == 0) assertFalse(hits.any { it.part == LockPart.NOTIFICATIONS })
                             if (pixel && !roomy) assertFalse(hits.any { it.part == LockPart.AUTH })
                             if (hits.isNotEmpty()) conflicts++

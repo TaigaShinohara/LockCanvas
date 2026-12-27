@@ -53,6 +53,13 @@ class LockReviewTest {
     }
 
     private fun choose(label: String, partial: Boolean = false): SemanticsNodeInteraction {
+        // A changed scene is checked off the UI thread. Seeing the button
+        // does not imply that all six comparisons have finished.
+        if (label == "この案を採用") {
+            ui.waitUntil(15_000) {
+                ui.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+        }
         val node = ui.onNodeWithText(label, substring = partial)
         // Measuring the image and changing the sample can reflow the warnings
         // between a scroll and the next frame. Check the final visible target.

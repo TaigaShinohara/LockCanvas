@@ -28,6 +28,7 @@ internal data class LockReport(
     val clipped: Boolean,
     val incomplete: Boolean,
     val frames: Int,
+    val collisions: Map<LockCondition, Set<Pair<String, LockPart>>> = emptyMap(),
 )
 
 internal class LockProbe(
@@ -37,7 +38,7 @@ internal class LockProbe(
 ) {
     val images = mutableMapOf<String, Float>()
     val readings = mutableListOf<TextReading>()
-    val painted = mutableListOf<ContentArea>()
+    val painted = mutableListOf<Pair<String, ContentArea>>()
     private val foreground = mutableMapOf<String, ContentArea>()
     val subjectObstacles get() = foreground.values.map { LockRegion(LockPart.DESIGN, it) }
     var clipped = false
@@ -46,15 +47,15 @@ internal class LockProbe(
     @Suppress("DEPRECATION") // Only a software bitmap canvas created below, never a hardware canvas.
     private fun transform(canvas: Canvas) = Matrix().also { canvas.getMatrix(it) }
 
-    fun bounds(canvas: Canvas, local: RectF, id: String? = null) {
+    fun bounds(canvas: Canvas, local: RectF, id: String, obstacle: Boolean = true) {
         val bounds = RectF(local)
         transform(canvas).mapRect(bounds)
         val area = ContentArea(
             bounds.left / bitmap.width, bounds.top / bitmap.height,
             bounds.right / bitmap.width, bounds.bottom / bitmap.height,
         )
-        painted.add(area)
-        if (id != null) {
+        painted.add(id to area)
+        if (obstacle) {
             // Keep each caption and its motion envelope together. Bound the
             // search for very dense imported designs by combining the rest.
             val key = if (foreground.size < 8 || id in foreground) id else "…"
@@ -165,15 +166,20 @@ internal fun inspectLock(
                 clock[condition.large] = minOf(clock[condition.large] ?: ratio, ratio)
             }
         }
-        val overlap = regions.mapValues { (_, parts) ->
-            parts.filter { region -> probe.painted.any { it.intersects(region.area) } }.map { it.part }.toSet()
+        val collisions = regions.mapValues { (_, parts) ->
+            buildSet {
+                for (region in parts) for ((id, area) in probe.painted) {
+                    if (area.intersects(region.area)) add(id to region.part)
+                }
+            }
         }
+        val overlap = collisions.mapValues { (_, hits) -> hits.map { it.second }.toSet() }
         val missingText = !design.hideOnLockScreen && effective.elements.filterIsInstance<TextElement>()
             .any { text -> text.visible && probe.readings.none { it.id == text.id } }
         val subjectObstacles = probe.subjectObstacles
         return LockReport(
             regions.mapValues { it.value + subjectObstacles }, probe.readings, clock, overlap, probe.images, probe.clipped,
-            probe.incomplete || missingText || charging, times.size,
+            probe.incomplete || missingText || charging, times.size, collisions,
         )
     } finally {
         renderer.lockProbe = null

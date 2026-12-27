@@ -278,7 +278,19 @@ private fun ColumnScope.Instructions(
         }
         else -> Unit
     }
-    if (pending && sound) SoundCheck(finish) else if (pending) {
+    if (pending && sound) when (page) {
+        Guide.Modes -> SoundCheck(
+            "指定した時間帯に静かになり、終了後に音と振動が戻ったか確認してください。",
+            "開始・終了時刻と曜日、着信やアラームの例外を確認してください。音が戻らないときは他のモードも確認しましょう。",
+            finish,
+        )
+        Guide.Burst -> SoundCheck(
+            "通知が続いたとき、2通目以降の音や振動が弱まるか確認してください。",
+            "最初の通知は鳴る場合があります。端末の通知のクールダウンを確認してください。",
+            finish,
+        )
+        else -> SoundCheck(finish = finish)
+    } else if (pending) {
         Text("変更が反映されたか端末で確認してください。")
         TextButton(finish) { Text("確認を終える") }
     }
