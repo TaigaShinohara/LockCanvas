@@ -25,7 +25,11 @@ data class DynamicDataSnapshot(
     val year: Int = 2026,
     val dayOfYear: Int = 1,
     val daysInYear: Int = 365,
+    /** Date and time are kept separate from the optional, already permission-filtered title. */
+    val lockEvent: LockEvent? = null,
 ) {
+    data class LockEvent(val date: String, val time: String, val title: String)
+
     /** Time of day as fractional hours, 0 until 24. */
     val hourFraction: Float
         get() = hourOfDay + minuteOfHour / 60f + secondOfMinute / 3600f

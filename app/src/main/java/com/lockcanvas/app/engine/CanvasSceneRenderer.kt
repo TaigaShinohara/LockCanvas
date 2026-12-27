@@ -115,7 +115,8 @@ class CanvasSceneRenderer(
         this.showMissingImagePlaceholder = showMissingImagePlaceholder
 
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
-        val effective = RuleEvaluator.evaluate(design, snapshot).design
+        val source = catalogSource(design, surface, width, height)
+        val effective = sceneFor(design, snapshot, width, height, source)
 
         drawBackground(canvas, width, height, effective, snapshot, animationTimeSec)
 
@@ -134,12 +135,12 @@ class CanvasSceneRenderer(
         }
         val target = surface.adjusted(design)
         val area = target.area(height > width, lockProbe?.pixel ?: PixelLockLayout.enabled)
-        val fit = placement(target, sortedElements, width, height, unitScale, snapshot)
+        val fit = if (source != null) Placement() else placement(target, sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
             canvas.save()
             if (!element.isBackdrop()) {
                 // Keep motion and parallax out of the system controls, including during wake-up.
-                if (area == PixelLockLayout.standard || area == PixelLockLayout.roomy) {
+                if (source == null && (area == PixelLockLayout.standard || area == PixelLockLayout.roomy)) {
                     canvas.clipRect(
                         (area.left - .02f) * width, (area.top - .006f) * height,
                         (area.right + .02f) * width, (area.bottom + .012f) * height,
@@ -155,12 +156,13 @@ class CanvasSceneRenderer(
             // foreground elements drift a little with the tilt. The relative
             // motion between the two is what reads as depth.
             val isBackgroundLayer = element.zIndex < 0
-            val shiftX = if (isBackgroundLayer) {
+            val anchored = source != null && element.zIndex >= CatalogLock.PANEL
+            val shiftX = if (anchored) 0f else if (isBackgroundLayer) {
                 -parallaxX * width * 0.035f
             } else {
                 parallaxX * width * 0.012f
             }
-            val shiftY = if (isBackgroundLayer) {
+            val shiftY = if (anchored) 0f else if (isBackgroundLayer) {
                 -parallaxY * height * 0.020f
             } else {
                 parallaxY * height * 0.007f
@@ -203,7 +205,8 @@ class CanvasSceneRenderer(
                 is ImageElement -> drawImage(canvas, width, height, unitScale, element)
                 is AnalogClockElement -> drawAnalogClock(canvas, width, unitScale, element, snapshot)
             }
-            if (lockProbe != null && element !is TextElement && !element.isBackdrop()) {
+            if (lockProbe != null && element !is TextElement && !element.isBackdrop() &&
+                (source == null || anchored)) {
                 lockProbe?.bounds(canvas, elementBounds, element.id, obstacle = element is AnalogClockElement)
             }
             frameAlpha = 1f
@@ -227,6 +230,14 @@ class CanvasSceneRenderer(
             }
         }
 
+        if (source != null) {
+            // Keep the white system clock readable over a bright sky or photo.
+            val end = height * .54f
+            bgPaint.shader = gradients.linear(0f, height * .36f, 0f, end, CatalogLock.shade(source), 0)
+            bgPaint.alpha = 255
+            canvas.drawRect(0f, 0f, width.toFloat(), end, bgPaint)
+            bgPaint.shader = null
+        }
         if (backgroundOnly) return
         effects.drawTouchEffect(
             canvas, width, height, effective.touchEffect, effective.effectColorArgb, interaction.touches,
@@ -326,6 +337,36 @@ class CanvasSceneRenderer(
         canvas.drawText("充電中", centerX, centerY + 30f * unitScale, textPaint)
     }
 
+    internal fun catalogSource(design: CanvasDesign, surface: WallpaperSurface, width: Int, height: Int) =
+        if (surface.adjusted(design) == WallpaperSurface.LOCK && !design.hideOnLockScreen &&
+            height >= width * 1.6f) CatalogLock.source(design) else null
+
+    internal fun sceneFor(
+        design: CanvasDesign, snapshot: DynamicDataSnapshot, width: Int, height: Int, source: String?,
+    ): CanvasDesign {
+        val scene = RuleEvaluator.evaluate(design, snapshot).design
+        if (source == null) return scene
+        val unit = (width / 390f).coerceAtLeast(.25f)
+        return CatalogLock.arrange(source, scene, snapshot, height.toFloat() / width) { text ->
+            configureTextPaint(text, unit)
+            val single = text.text.replace('\n', ' ')
+            val limit = 117f * unit
+            if (textPaint.measureText(single) <= limit) text.copy(text = single)
+            else {
+                val boundaries = android.icu.text.BreakIterator.getCharacterInstance()
+                boundaries.setText(single)
+                var end = 0
+                var next = boundaries.next()
+                while (next != android.icu.text.BreakIterator.DONE &&
+                    textPaint.measureText(single.substring(0, next) + "…") <= limit) {
+                    end = next
+                    next = boundaries.next()
+                }
+                text.copy(text = single.substring(0, end) + "…")
+            }
+        }
+    }
+
     private fun CanvasElement.isBackdrop() =
         this is ImageElement && widthFraction >= 1f && heightFraction >= 1f
 
@@ -366,7 +407,8 @@ class CanvasSceneRenderer(
     ): CanvasElement? {
         if (width <= 0 || height <= 0) return null
         val unitScale = (width / 390f).coerceAtLeast(0.25f)
-        val effective = RuleEvaluator.evaluate(design, snapshot).design
+        val source = catalogSource(design, surface, width, height)
+        val effective = sceneFor(design, snapshot, width, height, source)
         if (surface.backgroundOnly(design)) return null
         val sortedDesc = effective.elements
             .filter { it.visible }
@@ -375,7 +417,7 @@ class CanvasSceneRenderer(
         // Two small captions may share a touch target. Only disambiguate in the editor.
         var nearest: TextElement? = null
         var distance = Float.MAX_VALUE
-        val fit = placement(surface.adjusted(design), sortedDesc, width, height, unitScale, snapshot)
+        val fit = if (source != null) Placement() else placement(surface.adjusted(design), sortedDesc, width, height, unitScale, snapshot)
         val minHitHalf = 22f * unitScale
         for (element in sortedDesc) {
             val cx = element.xFraction * width

@@ -137,7 +137,8 @@ internal fun inspectLock(
     val regions = LockCondition.all.associateWith {
         LockExampleDrawing(width.toFloat(), height.toFloat(), snapshot.timeText, it, pixel).regions
     }
-    val effective = RuleEvaluator.evaluate(design, snapshot).design
+    val source = renderer.catalogSource(design, WallpaperSurface.LOCK, width, height)
+    val effective = renderer.sceneFor(design, snapshot, width, height, source)
     val entrance = SceneAnimation.entranceEndSec(effective)
     val moving = SceneAnimation.frameIntervalMs(effective) != null || charging
     val times = buildList {
