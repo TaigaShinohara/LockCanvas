@@ -2,6 +2,7 @@ package com.lockcanvas.app.engine
 
 import android.graphics.LinearGradient
 import android.graphics.Shader
+import androidx.core.graphics.ColorUtils
 
 /**
  * Reuses two-color linear gradients across frames. The wallpaper redraws about 30
@@ -20,6 +21,7 @@ internal class GradientCache(private val capacity: Int = 32) {
         val y1: Float,
         val color0: Int,
         val color1: Int,
+        val eased: Boolean = false,
     )
 
     private val shaders = object : LinkedHashMap<Key, Shader>(capacity, 0.75f, true) {
@@ -30,6 +32,17 @@ internal class GradientCache(private val capacity: Int = 32) {
     fun linear(x0: Float, y0: Float, x1: Float, y1: Float, color0: Int, color1: Int): Shader =
         shaders.getOrPut(Key(x0, y0, x1, y1, color0, color1)) {
             LinearGradient(x0, y0, x1, y1, color0, color1, Shader.TileMode.CLAMP)
+        }
+
+    /** A vertical fade from [top] to [bottom] without a visible edge where it starts or ends. */
+    fun softFade(y0: Float, y1: Float, top: Int, bottom: Int): Shader =
+        shaders.getOrPut(Key(0f, y0, 0f, y1, top, bottom, eased = true)) {
+            val stops = FloatArray(9) { it / 8f }
+            val colors = IntArray(stops.size) {
+                val t = stops[it]
+                ColorUtils.blendARGB(top, bottom, t * t * (3 - 2 * t))
+            }
+            LinearGradient(0f, y0, 0f, y1, colors, stops, Shader.TileMode.CLAMP)
         }
 
     val size: Int get() = shaders.size
