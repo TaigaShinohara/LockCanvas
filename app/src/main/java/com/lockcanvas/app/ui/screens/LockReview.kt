@@ -288,7 +288,7 @@ internal fun LockReviewDialog(
                 } else if (activeReport.isFailure) {
                     Text("読みやすさを測れません。全画面や実機で確認してください。")
                 } else if (!framing) {
-                    ReadingSummary(activeReport.getOrThrow(), example.condition, candidate)
+                    ReadingSummary(activeReport.getOrThrow(), example.condition, candidate, snapshot)
                 }
                 LockExamplePicker(example)
                 if (excluded.isNotEmpty()) {
@@ -358,7 +358,9 @@ internal val LockPart.label get() = when (this) {
 }
 
 @Composable
-private fun ReadingSummary(report: LockReport, condition: LockCondition, design: CanvasDesign) {
+private fun ReadingSummary(
+    report: LockReport, condition: LockCondition, design: CanvasDesign, snapshot: DynamicDataSnapshot,
+) {
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 } }
     val overlaps = report.overlaps[condition].orEmpty()
     val clock = report.clockContrast[condition.large]
@@ -378,7 +380,7 @@ private fun ReadingSummary(report: LockReport, condition: LockCondition, design:
         if (warnings.isNotEmpty()) Text(warnings.joinToString("。"), style = MaterialTheme.typography.titleSmall)
         if (report.incomplete || clock == null) Text("一部を測れません。実機で確認してください。")
         if (warnings.isEmpty() && report.readings.none { it.small || it.faint } && !report.incomplete && clock != null) Text("この見本では目安を下回る文字や重なりは見つかりませんでした。")
-        val captions = captionTargets(design.elements.filterIsInstance<TextElement>()).associateBy { it.element.id }
+        val captions = remember(design, snapshot) { shownCaptions(design, snapshot).associateBy { it.element.id } }
         val groups = report.readings.groupBy { it.id }
         val gauges = design.elements.filterIsInstance<BatteryGaugeElement>().associateBy { it.id }
         fun label(id: String) = captions[id]?.let { "${it.label}（${it.location}）" } ?: when (gauges[id]?.source) {

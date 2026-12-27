@@ -1,6 +1,8 @@
 package com.lockcanvas.app.ui.screens
 
+import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.TextElement
 import kotlin.math.roundToInt
 
@@ -63,6 +65,10 @@ internal fun captionTargets(elements: List<TextElement>): List<CaptionTarget> {
         target.copy(location = target.location + "の" + hints.joinToString("・"))
     }
 }
+
+/** Names each caption by the words on screen now, after time and other rules have been applied. */
+internal fun shownCaptions(design: CanvasDesign, snapshot: DynamicDataSnapshot): List<CaptionTarget> =
+    captionTargets(RuleEvaluator.evaluate(design, snapshot).design.elements.filterIsInstance<TextElement>())
 
 internal data class CaptionChange(val before: TextElement?, val after: TextElement?)
 

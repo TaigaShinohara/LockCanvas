@@ -9,6 +9,7 @@ import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.EditorReducer
 import com.lockcanvas.app.ui.EditorUiState
+import com.lockcanvas.app.ui.screens.shownCaptions
 import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
 import com.lockcanvas.app.wallpaper.isLockSlotActive
 import java.time.Instant
@@ -19,6 +20,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewRegressionTest {
+    @Test
+    fun reviewNamesTheCaptionByTheWordsOnScreenNow() {
+        val ink = PresetDesigns.all().first { it.id == PresetDesigns.ID_PAPER_INK }
+        for ((hour, words) in listOf(4 to "静かな夜", 5 to "静かな朝", 11 to "穏やかな昼", 18 to "暮れゆく空", 19 to "静かな夜")) {
+            val now = DynamicDataSnapshot("", "", hour, 80, isCharging = false, chargingLabel = "")
+            val labels = shownCaptions(ink, now).map { it.label }
+            assertTrue("${hour}時 $labels", words in labels)
+            assertEquals(1, labels.count { it in setOf("静かな朝", "穏やかな昼", "暮れゆく空", "静かな夜") })
+        }
+    }
+
     @Test
     fun homeWallpaperCountsOnlyWhenLockScreenInheritsIt() {
         assertFalse(isLockSlotActive(lockIsOurs = false, lockWallpaperId = 7, homeIsOurs = true))
