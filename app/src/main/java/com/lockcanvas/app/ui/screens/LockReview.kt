@@ -68,6 +68,10 @@ internal fun LockReport.changesFrom(before: LockReport): Pair<List<String>, List
         if (to.clockContrast.any { (large, value) ->
                 value != null && value < 4.5 && (from.clockContrast[large] ?: 0.0) >= 4.5
             }) add("背景に紛れる時計")
+        if (to.songContrast?.let { it < 4.5 } == true && (from.songContrast ?: 0.0) >= 4.5) add("背景に紛れる曲名")
+        if (LockCondition.all.any { (to.tight[it].orEmpty() - from.tight[it].orEmpty() - from.overlaps[it].orEmpty()).isNotEmpty() }) {
+            add("余白の狭さ")
+        }
     }
     return differences(this, before) to differences(before, this)
 }
@@ -180,7 +184,10 @@ private fun rememberReport(
                     // the real screen width and Android's current font scaling.
                     val width = viewport.width.coerceAtMost(720)
                     val height = (width / viewport.aspect).toInt().coerceAtLeast(1)
-                    Result.success(inspectLock(renderer, design, snapshot, width, height, charging) {
+                    Result.success(inspectLock(
+                        renderer, design, snapshot, width, height, charging,
+                        noticeText = noticeText(density, viewport),
+                    ) {
                         with(density) { (it * viewport.width).toSp().value }
                     })
                 } catch (cancelled: CancellationException) {
@@ -281,7 +288,7 @@ internal fun LockReviewDialog(
                 } else if (activeReport.isFailure) {
                     Text("読みやすさを測れません。全画面や実機で確認してください。")
                 } else if (!framing) {
-                    ReadingSummary(activeReport.getOrThrow(), example.condition, candidate)
+                    ReadingSummary(activeReport.getOrThrow(), example.condition, candidate, snapshot)
                 }
                 LockExamplePicker(example)
                 if (excluded.isNotEmpty()) {
@@ -351,14 +358,20 @@ internal val LockPart.label get() = when (this) {
 }
 
 @Composable
-private fun ReadingSummary(report: LockReport, condition: LockCondition, design: CanvasDesign) {
+private fun ReadingSummary(
+    report: LockReport, condition: LockCondition, design: CanvasDesign, snapshot: DynamicDataSnapshot,
+) {
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 } }
     val overlaps = report.overlaps[condition].orEmpty()
     val clock = report.clockContrast[condition.large]
+    val tight = report.tight[condition].orEmpty() - overlaps
+    val songFaint = report.songContrast?.let { it < 4.5 } == true
     val warnings = buildList {
         if (overlaps.isNotEmpty()) add("作品が${overlaps.joinToString("・") { it.label }}と重なる可能性")
+        if (tight.isNotEmpty()) add("作品と${tight.joinToString("・") { it.label }}の間が狭い可能性")
         if (report.clipped) add("画面や表示枠の端で切れる可能性")
         if (clock != null && clock < 4.5) add("白い時計の例が背景に紛れる可能性")
+        if (songFaint) add("白い曲名の例が背景に紛れる可能性")
     }
     Column(
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
@@ -367,7 +380,7 @@ private fun ReadingSummary(report: LockReport, condition: LockCondition, design:
         if (warnings.isNotEmpty()) Text(warnings.joinToString("。"), style = MaterialTheme.typography.titleSmall)
         if (report.incomplete || clock == null) Text("一部を測れません。実機で確認してください。")
         if (warnings.isEmpty() && report.readings.none { it.small || it.faint } && !report.incomplete && clock != null) Text("この見本では目安を下回る文字や重なりは見つかりませんでした。")
-        val captions = captionTargets(design.elements.filterIsInstance<TextElement>()).associateBy { it.element.id }
+        val captions = remember(design, snapshot) { shownCaptions(design, snapshot).associateBy { it.element.id } }
         val groups = report.readings.groupBy { it.id }
         val gauges = design.elements.filterIsInstance<BatteryGaugeElement>().associateBy { it.id }
         fun label(id: String) = captions[id]?.let { "${it.label}（${it.location}）" } ?: when (gauges[id]?.source) {
@@ -400,8 +413,11 @@ private fun ReadingSummary(report: LockReport, condition: LockCondition, design:
             val ratio = lines.mapNotNull { it.contrast }.minOrNull()?.let { format.format(it) } ?: "不明"
             Text("$label　最小${minSize}sp・明暗比 $ratio", style = MaterialTheme.typography.bodyMedium)
         }
+        if (details) report.songContrast?.let {
+            Text("曲名の例　明暗比 ${format.format(it)}", style = MaterialTheme.typography.bodyMedium)
+        }
         Text(
-            "配置後の文字と背面を${report.frames}場面で比較した目安です。影は除いています。時計の色や実際の位置は実機で確認してください。",
+            "配置後の文字と背面を${report.frames}場面で比較した目安です。影は除いています。時計や曲名の色と実際の位置は実機で確認してください。",
             style = MaterialTheme.typography.bodySmall,
         )
     }

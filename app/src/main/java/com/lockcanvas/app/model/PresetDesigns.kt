@@ -467,6 +467,17 @@ object PresetDesigns {
         updatedAtEpochMs = 1_700_000_004_000L,
     )
 
+    private fun inkPhrase(id: String, name: String, from: Int, until: Int, text: String) = ConditionalRule(
+        id = id, name = name, enabled = true,
+        condition = RuleCondition.NightTime(startHour = from, endHour = until),
+        action = RuleAction.OverrideElementText(elementId = "ink_quote", text = text),
+    )
+
+    // Exact reference for recognizing an untouched entry or copy saved by version 21 or earlier.
+    internal fun paperInkTwoPhrases(): CanvasDesign = paperInk().copy(
+        rules = listOf(inkPhrase("ink_rule_night_quote", "夜は言葉を変える", 21, 6, "静かな夜")),
+    )
+
     fun paperInk(): CanvasDesign = CanvasDesign(
         id = ID_PAPER_INK,
         name = "和紙インク",
@@ -558,16 +569,9 @@ object PresetDesigns {
             ),
         ),
         rules = listOf(
-            ConditionalRule(
-                id = "ink_rule_night_quote",
-                name = "夜は言葉を変える",
-                enabled = true,
-                condition = RuleCondition.NightTime(startHour = 21, endHour = 6),
-                action = RuleAction.OverrideElementText(
-                    elementId = "ink_quote",
-                    text = "静かな夜",
-                ),
-            ),
+            inkPhrase("ink_rule_noon_quote", "昼は言葉を変える", 11, 16, "穏やかな昼"),
+            inkPhrase("ink_rule_evening_quote", "夕方は言葉を変える", 16, 19, "暮れゆく空"),
+            inkPhrase("ink_rule_night_quote", "夜は言葉を変える", 19, 5, "静かな夜"),
         ),
         updatedAtEpochMs = 1_700_000_005_000L,
     )

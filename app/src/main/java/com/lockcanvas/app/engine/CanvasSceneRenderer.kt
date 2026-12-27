@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import androidx.core.graphics.ColorUtils
 import com.lockcanvas.app.data.CanvasImageStore
 import com.lockcanvas.app.model.AnalogClockElement
 import com.lockcanvas.app.model.BackgroundMode
@@ -135,8 +136,14 @@ class CanvasSceneRenderer(
         }
         val target = surface.adjusted(design)
         val area = target.area(height > width, lockProbe?.pixel ?: PixelLockLayout.enabled)
+        var lowerShadePending = source != null && (lockProbe?.pixel ?: PixelLockLayout.enabled)
         val fit = if (source != null) Placement() else placement(target, sortedElements, width, height, unitScale, snapshot)
         for (element in sortedElements) {
+            if (lowerShadePending && element.zIndex >= CatalogLock.PANEL) {
+                // Over the artwork and its particles, but never over the captions.
+                lowerShadePending = false
+                drawLowerShade(canvas, width, height, source!!, snapshot)
+            }
             canvas.save()
             if (!element.isBackdrop()) {
                 // Keep motion and parallax out of the system controls, including during wake-up.
@@ -233,7 +240,9 @@ class CanvasSceneRenderer(
         if (source != null) {
             // Keep the white system clock readable over a bright sky or photo.
             val end = height * .54f
-            bgPaint.shader = gradients.linear(0f, height * .36f, 0f, end, CatalogLock.shade(source), 0)
+            bgPaint.shader = gradients.softFade(
+                height * .36f, end, CatalogLock.shade(source), ColorUtils.setAlphaComponent(CatalogLock.shade(source), 0),
+            )
             bgPaint.alpha = 255
             canvas.drawRect(0f, 0f, width.toFloat(), end, bgPaint)
             bgPaint.shader = null
@@ -250,6 +259,25 @@ class CanvasSceneRenderer(
         if (showSafeAreaGuides) {
             drawSafeAreaGuides(canvas, width, height, unitScale)
         }
+    }
+
+    private var lowerTone: LowerTone? = null
+    private var lowerShade = 0
+
+    /** Deepen the lower artwork just enough for Now Playing, whose measured place is on Pixel. */
+    private fun drawLowerShade(canvas: Canvas, width: Int, height: Int, source: String, data: DynamicDataSnapshot) {
+        val tone = CatalogLock.lowerTone(source, data) ?: return
+        if (tone != lowerTone) {
+            lowerTone = tone
+            lowerShade = CatalogLock.lowerShade(tone)
+        }
+        if (Color.alpha(lowerShade) == 0) return
+        val top = height * .62f
+        val full = height * .80f
+        bgPaint.shader = gradients.softFade(top, full, ColorUtils.setAlphaComponent(lowerShade, 0), lowerShade)
+        bgPaint.alpha = 255
+        canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), bgPaint)
+        bgPaint.shader = null
     }
 
     /**
@@ -337,17 +365,21 @@ class CanvasSceneRenderer(
         canvas.drawText("充電中", centerX, centerY + 30f * unitScale, textPaint)
     }
 
-    internal fun catalogSource(design: CanvasDesign, surface: WallpaperSurface, width: Int, height: Int) =
+    internal fun catalogSource(
+        design: CanvasDesign, surface: WallpaperSurface, width: Int, height: Int,
+        pixel: Boolean = lockProbe?.pixel ?: PixelLockLayout.enabled,
+    ) =
         if (surface.adjusted(design) == WallpaperSurface.LOCK && !design.hideOnLockScreen &&
-            height >= width * 1.6f) CatalogLock.source(design) else null
+            height >= width * 1.6f) CatalogLock.source(design, pixel) else null
 
     internal fun sceneFor(
         design: CanvasDesign, snapshot: DynamicDataSnapshot, width: Int, height: Int, source: String?,
+        pixel: Boolean = lockProbe?.pixel ?: PixelLockLayout.enabled,
     ): CanvasDesign {
         val scene = RuleEvaluator.evaluate(design, snapshot).design
         if (source == null) return scene
         val unit = (width / 390f).coerceAtLeast(.25f)
-        return CatalogLock.arrange(source, scene, snapshot, height.toFloat() / width) { text ->
+        return CatalogLock.arrange(source, scene, snapshot, height.toFloat() / width, pixel) { text ->
             configureTextPaint(text, unit)
             val single = text.text.replace('\n', ' ')
             val limit = 117f * unit

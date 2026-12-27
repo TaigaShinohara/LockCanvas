@@ -38,7 +38,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 private val Context.lockCanvasDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lock_canvas_designs",
-    produceMigrations = { listOf(PresetCatalogMigration, ProtectTemplates, RefreshAurora) },
+    produceMigrations = { listOf(PresetCatalogMigration, RefreshInkPhrases, ProtectTemplates, RefreshAurora) },
 )
 
 val LockCanvasJson: Json = Json {
@@ -276,6 +276,26 @@ private object PresetCatalogMigration : DataMigration<Preferences> {
             this[clockKey] = true
             this[showcaseKey] = true
         }
+
+    override suspend fun cleanUp() = Unit
+}
+
+/** Only the untouched template gains the new times of day. Its look and ID stay, so it also
+ * applies while it is the wallpaper. Copies and anything edited keep their own rules. */
+internal object RefreshInkPhrases : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[DESIGNS_JSON_KEY]?.contains(PresetDesigns.ID_PAPER_INK) == true &&
+            decodeStoredDesigns(currentData[DESIGNS_JSON_KEY]).designs.contains(PresetDesigns.paperInkTwoPhrases())
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        if (!shouldMigrate(currentData)) return currentData
+        val old = PresetDesigns.paperInkTwoPhrases()
+        val prefs = currentData.toMutablePreferences()
+        prefs.writeDesigns(decodeStoredDesigns(currentData[DESIGNS_JSON_KEY]).designs.map {
+            if (it == old) PresetDesigns.paperInk() else it
+        })
+        return prefs
+    }
 
     override suspend fun cleanUp() = Unit
 }

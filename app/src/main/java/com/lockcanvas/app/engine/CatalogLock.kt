@@ -1,29 +1,76 @@
 package com.lockcanvas.app.engine
 
+import android.graphics.Color
+import androidx.core.graphics.ColorUtils
 import com.lockcanvas.app.model.*
 import com.lockcanvas.app.model.PresetDesigns as Classic
 import com.lockcanvas.app.model.ShowcasePresets as Showcase
 
+/** The colour behind the song and the artwork's own dark tone to blend over it. */
+internal data class LowerTone(val backdrop: Int, val tint: Int)
+
 /** Keep the original artwork. Two short captions flank the sensor below the notification shelf. */
 internal object CatalogLock {
     const val PANEL = 100
+    private const val CARD_HEIGHT = .064f
 
     fun shade(source: String) = when (source) {
-        Classic.ID_MONO_TYPE, Showcase.ID_ORBIT_CLOCK, Classic.ID_CYBER_NEON -> 0
-        Showcase.ID_NEON_PULSE, Showcase.ID_LIQUID_BATTERY -> 0x44000000
+        Classic.ID_MONO_TYPE, Classic.ID_CYBER_NEON -> 0
+        // Its own night sky, so a planet passing behind the clock is quieter.
+        Showcase.ID_ORBIT_CLOCK -> 0xA608091A.toInt()
+        Showcase.ID_LIQUID_BATTERY -> 0x44000000
+        // Its own near-black, so only the falling glyphs behind the clock are quieter.
+        Showcase.ID_NEON_PULSE -> 0xA6030108.toInt()
+        Classic.ID_MINIMAL_CLOCK -> 0
         else -> 0xA6000000.toInt()
     }
 
-    private val originals by lazy { Classic.all().filterNot { it.id == Classic.ID_MINIMAL_CLOCK } }
+    /**
+     * The brightest colour each artwork shows behind Now Playing, or null when it is already
+     * dark. A wallpaper cannot read its own pixels cheaply, so bundled pictures are measured
+     * once by TemplateVisibilityTest and the sky is computed for the current time. Snow,
+     * glyphs and fireflies count as white, and fade into the artwork's own background colour.
+     */
+    fun lowerTone(source: String, data: DynamicDataSnapshot): LowerTone? = when (source) {
+        Classic.ID_PAPER_INK -> LowerTone(0xFFF1E9DC.toInt(), 0xFF2A2017.toInt())
+        Showcase.ID_PETAL_LETTER -> LowerTone(0xFFF1E9DC.toInt(), 0xFF3A1626.toInt())
+        Classic.ID_SUNSET_GRADIENT -> LowerTone(0xFFFFD0B4.toInt(), 0xFF3C1230.toInt())
+        Showcase.ID_LIVING_SKY -> LowerTone(
+            SkyPalette.lerpColor(
+                SkyPalette.topColor(data.hourFraction), SkyPalette.bottomColor(data.hourFraction), .84f,
+            ), 0xFF06396F.toInt(),
+        )
+        Showcase.ID_SNOW_GLOBE -> LowerTone(Color.WHITE, 0xFF1A3355.toInt())
+        Showcase.ID_FIREFLY_GARDEN -> LowerTone(Color.WHITE, 0xFF09281D.toInt())
+        Showcase.ID_NEON_PULSE -> LowerTone(Color.WHITE, 0xFF11022A.toInt())
+        else -> null
+    }
+
+    /** Smallest strength, in steps of 1/32, that keeps white text readable. 0 leaves art alone. */
+    fun lowerShade(tone: LowerTone): Int {
+        val step = (0..32).firstOrNull {
+            ColorUtils.calculateContrast(Color.WHITE, ColorUtils.blendARGB(tone.backdrop, tone.tint, it / 32f)) >= 5.2
+        } ?: 32
+        return ColorUtils.setAlphaComponent(tone.tint, step * 255 / 32)
+    }
+
+    private val originals by lazy {
+        Classic.all().filterNot { it.id == Classic.ID_MINIMAL_CLOCK } + Classic.paperInkTwoPhrases()
+    }
 
     // Saving a standard design gives it a new ID. Never interpret edited layers as catalog data.
-    fun source(design: CanvasDesign): String? = originals.firstOrNull {
+    fun source(design: CanvasDesign, pixel: Boolean = true): String? = originals.firstOrNull {
         it.elements == design.elements && it.rules == design.rules
+    }?.id ?: aurora.takeIf {
+        // Its own card is placed beside the Pixel sensor, but stays centered on other phones.
+        !pixel && it.elements == design.elements && it.rules == design.rules
     }?.id
+
+    private val aurora by lazy { Classic.minimalClockAndBattery() }
 
     fun arrange(
         source: String, scene: CanvasDesign, data: DynamicDataSnapshot,
-        aspect: Float, fit: (TextElement) -> TextElement,
+        aspect: Float, pixel: Boolean, fit: (TextElement) -> TextElement,
     ): CanvasDesign {
         val layers = scene.elements.filterTo(mutableListOf()) {
             it is ImageElement || it is ShapeElement && it.id.startsWithAny(
@@ -31,9 +78,10 @@ internal object CatalogLock {
                 "koyomi_motif", "koyomi_moon", "sora_sun", "sora_cloud", "sora_rain", "sora_snow",
             )
         }
-        val left = .21f
-        val right = .79f
-        val y = .741f
+        // Other sensors are estimated wider and lower, so the captions keep further away.
+        val left = if (pixel) .21f else .19f
+        val right = 1f - left
+        val y = if (pixel) .741f else LockLayout.OTHER_SENSOR_TOP + CARD_HEIGHT / 2f + .001f
         val line = minOf(.029f, 24f / (390f * aspect))
         val size = minOf(20f, 10.5f * aspect)
         fun value(id: String) = scene.elements.filterIsInstance<TextElement>()
@@ -43,7 +91,7 @@ internal object CatalogLock {
             second: String = "", secondId: String = id, radius: Float = 15f,
         ) {
             layers += ShapeElement(
-                "panel_$id", x, y, zIndex = PANEL, widthFraction = .332f, heightFraction = .064f,
+                "panel_$id", x, y, zIndex = PANEL, widthFraction = .332f, heightFraction = CARD_HEIGHT,
                 fillColorArgb = color, strokeWidthDp = 0f, cornerRadiusDp = radius,
             )
             fun caption(key: String, text: String, center: Float, points: Float) {
@@ -65,6 +113,10 @@ internal object CatalogLock {
         val power = if (data.isCharging) "充電中" else "電池"
         val remaining = "あと${data.daysLeftInYear}日"
         when (source) {
+            Classic.ID_MINIMAL_CLOCK -> {
+                card(left, "min_date", date, 0xF5101435)
+                card(right, "min_status", power, 0xF5101435, 0xFFBBF7FF, battery, "min_battery")
+            }
             Showcase.ID_LIVING_SKY -> {
                 card(left, "sky_date", date, 0xF5123550)
                 card(right, "sky_day_text", "今日の経過", 0xF5123550, 0xFFCBF5FF, TemplateFormatter.format("{day_progress}", data))

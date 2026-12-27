@@ -27,7 +27,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
 
@@ -62,7 +65,12 @@ private fun WallpaperChoices(labels: List<String>, selectedIndex: Int, onSelect:
     }
 }
 
-internal class LockExample(val notifications: MutableState<Int>, val large: MutableState<Boolean>) {
+internal class LockExample(
+    val notifications: MutableState<Int>,
+    val large: MutableState<Boolean>,
+    /** Follows the font size the person chose in Android. */
+    val noticeText: Float,
+) {
     val condition get() = LockCondition(large.value, when (notifications.value) {
         0 -> 0
         1 -> 1
@@ -74,7 +82,11 @@ internal class LockExample(val notifications: MutableState<Int>, val large: Muta
 internal fun rememberLockExample() = LockExample(
     rememberSaveable { mutableStateOf(1) },
     rememberSaveable { mutableStateOf(false) },
+    noticeText(LocalDensity.current, portraitViewport()),
 )
+
+internal fun noticeText(density: Density, viewport: PortraitViewport) =
+    with(density) { 14.sp.toPx() } / viewport.width
 
 @Composable
 internal fun LockExamplePicker(example: LockExample) {
@@ -102,7 +114,9 @@ internal fun Modifier.surfaceExample(mode: WallpaperSurface, time: String, examp
     return semantics { contentDescription = label }.drawWithCache {
         val w = size.width
         val h = size.height
-        val illustration = if (mode == WallpaperSurface.HOME) null else LockExampleDrawing(w, h, time, condition)
+        val illustration = if (mode == WallpaperSurface.HOME) null else LockExampleDrawing(
+            w, h, time, condition, noticeText = example.noticeText,
+        )
         val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCAFFFFFF.toInt() }
         onDrawWithContent {
             drawContent()

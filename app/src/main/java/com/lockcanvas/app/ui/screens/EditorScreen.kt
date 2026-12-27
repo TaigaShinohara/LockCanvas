@@ -2656,7 +2656,8 @@ private fun describeElement(element: CanvasElement): String = when (element) {
 private fun describeCondition(condition: RuleCondition): String = when (condition) {
     is RuleCondition.BatteryBelow -> "電池${condition.thresholdPercent}%未満"
     is RuleCondition.IsCharging -> "充電中"
-    is RuleCondition.NightTime -> "夜間(${condition.startHour}時-${condition.endHour}時)"
+    is RuleCondition.NightTime ->
+        "${if (condition.startHour < condition.endHour) "時間帯" else "夜間"}(${condition.startHour}時-${condition.endHour}時)"
     is RuleCondition.DateRange ->
         "期間(${condition.startMonth}/${condition.startDay}-${condition.endMonth}/${condition.endDay})"
     is RuleCondition.WeatherIs -> when (condition.kind) {
