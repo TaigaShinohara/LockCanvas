@@ -20,6 +20,16 @@ class HistoryFilterTest {
         normalExpiry = midnight + DAY * 7,
     )
 
+    @Test fun onlyEmptyUnheldSummariesAreCompact() {
+        val summary = row.copy(summary = true, textAllowed = true)
+        assertFalse(row.compactSummary())
+        assertTrue(summary.compactSummary())
+        assertTrue(summary.copy(textAllowed = false).compactSummary())
+        assertFalse(summary.copy(title = "配送").compactSummary())
+        assertFalse(summary.copy(body = "配送中").compactSummary())
+        assertFalse(summary.copy(heldAt = now).compactSummary())
+    }
+
     @Test fun todayStartsAtLocalMidnightAndRemovalRequiresObservation() {
         val yesterday = row.copy(id = 2, updatedAt = midnight - 1)
         val removed = row.copy(id = 3, active = false, reason = 2)

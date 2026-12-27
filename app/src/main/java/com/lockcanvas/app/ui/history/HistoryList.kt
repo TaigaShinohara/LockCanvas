@@ -260,6 +260,15 @@ internal fun HistoryList(
         }
         itemsIndexed(shown, key = { _, row -> row.id }) { index, row ->
             val repeated = (duplicates[row.packageName to row.updatedAt / 60000] ?: 0) > 1
+            if (row.compactSummary()) {
+                Column(Modifier.fillMaxWidth().then(if (index == 0) Modifier.timedResult(false) else Modifier)
+                    .heightIn(min = 48.dp).clickable { select(row.id) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    val time = row.updatedAt.local().format(if (repeated) second else minute)
+                    Text("${row.updatedAt.date().name(today)} $time　${row.label}", style = MaterialTheme.typography.bodyMedium)
+                    Text("$SUMMARY_NOTE · ${row.status()}", style = MaterialTheme.typography.bodySmall)
+                }
+                return@itemsIndexed
+            }
             Card(if (index == 0) Modifier.fillMaxWidth().timedResult(false) else Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().clickable { select(row.id) }.padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
                     val time = row.updatedAt.local().format(if (repeated) second else minute)
@@ -268,7 +277,7 @@ internal fun HistoryList(
                     if (row.matchSource(filter.query) == "保留時の本文に一致") Text("保留時の本文に一致", style = MaterialTheme.typography.labelMedium)
                     Text(row.excerpt(filter.query), maxLines = if (LocalDensity.current.fontScale >= 1.6f) 2 else 1,
                         overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(row.status(), "まとめ通知".takeIf { row.summary },
+                    Text(listOfNotNull(row.status(), SUMMARY_NOTE.takeIf { row.summary },
                         "受信順 #${row.id}".takeIf { repeated }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     if (repeated && !row.textAllowed) Text("保存内容だけでは区別できません")
                 }

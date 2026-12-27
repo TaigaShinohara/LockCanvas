@@ -20,6 +20,32 @@ import org.junit.Test
 class GuideMatrixTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun interruptionHasSeparateSingleLineActionAtLargeScales() {
+        var scale by mutableStateOf(1.3f)
+        var clicks = 0
+        ui.setContent {
+            val density = LocalDensity.current.density
+            LockCanvasTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalDensity provides Density(density, scale)) {
+                    Box(Modifier.width(240.dp)) {
+                        com.lockcanvas.app.ui.guide.RecordingInterruption("記録の中断") { clicks++ }
+                    }
+                }
+            }
+        }
+        for (size in listOf(1.3f, 2f)) {
+            ui.runOnIdle { scale = size }
+            for (label in listOf("記録の中断", "再開方法を見る")) {
+                val results = mutableListOf<TextLayoutResult>()
+                ui.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                check(results.single().lineCount == 1 && results.single().getLineEnd(0) == label.length)
+            }
+            ui.onNodeWithText("再開方法を見る").performClick()
+        }
+        ui.runOnIdle { check(clicks == 2) }
+    }
+
     @Test fun reachableAtAllSizesAndBothThemes() {
         val snapshot = DynamicDataSnapshot("18:00", "12月27日", 18, 60, false, "")
         val widths = listOf(320, 411)
