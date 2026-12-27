@@ -62,6 +62,11 @@ private fun HistoryRow.match(query: String): Pair<String, String>? {
 
 internal fun HistoryRow.matchSource(query: String) = match(query)?.first
 
+internal fun HistoryRow.compactSummary() =
+    summary && !held && (!textAllowed || (title.isNullOrBlank() && body.isNullOrBlank()))
+
+internal const val SUMMARY_NOTE = "まとめ通知・傾向の集計対象外"
+
 internal fun HistoryRow.excerpt(query: String): String {
     if (!textAllowed) return "本文は保存していません"
     val hit = match(query)?.second?.takeUnless { it == label }

@@ -159,15 +159,16 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(row.label, style = MaterialTheme.typography.headlineSmall)
+        if (row.summary) Text("まとめ通知です。個別の通知と重複しないよう、記録の傾向には含めません。")
         Text(row.packageName, style = MaterialTheme.typography.bodyMedium)
         Text("初回記録　${row.createdAt.stamp()}\n投稿　${row.postedAt.stamp()}\n更新　${row.updatedAt.stamp()}\n通知欄　${row.status()}\n保存期限　${row.expiresAt.stamp()}")
         if (query.isNotBlank()) row.matchSource(query)?.let { Text(it) }
         if (row.held) {
             Text("通常の保存期限　${row.normalExpiry.stamp()}", style = MaterialTheme.typography.bodySmall)
             ManualTodo(store, row, now, todo)
-            SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated)
+            SavedText("残したとき · ${row.heldAt?.stamp()}", row.textAllowed, row.heldTitle, row.heldBody, row.heldTruncated, row.summary)
         }
-        SavedText("最新", row.textAllowed, row.title, row.body, row.truncated)
+        SavedText("最新", row.textAllowed, row.title, row.body, row.truncated, row.summary)
         HoldButton(store, row, now)
         if (row.canOpen && !expired) {
             Button(onClick = {
@@ -198,9 +199,10 @@ internal fun NotificationDetail(store: CaptureStore, row: HistoryRow, now: Long,
 }
 
 @Composable
-private fun SavedText(heading: String, allowed: Boolean, title: String?, body: String?, truncated: Boolean) {
+private fun SavedText(heading: String, allowed: Boolean, title: String?, body: String?, truncated: Boolean, summary: Boolean) {
     Text(heading, style = MaterialTheme.typography.titleMedium)
     when {
+        summary && title.isNullOrBlank() && body.isNullOrBlank() -> Text("まとめ通知に保存された本文はありません。")
         !allowed -> Text("タイトルと本文は保存していません。")
         title.isNullOrBlank() && body.isNullOrBlank() -> Text("タイトルと本文を取得できませんでした。")
         else -> {

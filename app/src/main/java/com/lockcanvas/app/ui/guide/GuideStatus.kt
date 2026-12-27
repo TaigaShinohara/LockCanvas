@@ -74,12 +74,14 @@ internal fun GuideStatus(
                 val (label, action) = when (issue) {
                     Attention.MODE -> "時間帯の動作を確認できません。モードを確認" to onModes
                     Attention.SHARED -> "ホームにも反映されています。壁紙の適用先を確認" to onGallery
-                    Attention.CAPTURE -> "記録が中断しています。再開方法を確認" to {
+                    Attention.CAPTURE -> "記録の中断" to {
                         context.startActivity(Intent(context, HistoryActivity::class.java).putExtra("settings", true))
                     }
                     else -> "壁紙の適用を確認する" to onGallery
                 }
-                FilledTonalButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                if (issue == Attention.CAPTURE) {
+                    RecordingInterruption(label, action)
+                } else FilledTonalButton(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label) }
             }
         }
     }
@@ -109,5 +111,15 @@ internal fun GuideStatus(
         }
     } else if (issues.isEmpty()) {
         Text("何を整えますか？", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+internal fun RecordingInterruption(label: String, onReview: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        FilledTonalButton(onClick = onReview, modifier = Modifier.fillMaxWidth()) {
+            Text("再開方法を見る")
+        }
     }
 }

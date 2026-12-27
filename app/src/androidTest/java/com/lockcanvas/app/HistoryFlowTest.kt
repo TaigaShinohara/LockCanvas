@@ -149,7 +149,9 @@ class HistoryFlowTest {
             // builds. This case tests a completed pause, not a racing grant.
             android.os.SystemClock.sleep(1_000)
             assertTrue(store.state.value.counts.total == 0 && !store.state.value.recording)
-            store.start(mapOf(fixture to true), initial.days)
+            ui.onNodeWithText("記録の設定").performClick()
+            ui.onNodeWithText("設定を保存").assertDoesNotExist()
+            show("内容を確認して再開").assertIsEnabled().performClick()
             ui.waitUntil(10_000) { store.state.value.recording && store.state.value.sessionAt != null }
             send("delivery", 730)
             val runningKey = postedKey(730)

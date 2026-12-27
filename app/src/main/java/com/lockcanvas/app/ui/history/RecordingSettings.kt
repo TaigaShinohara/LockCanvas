@@ -68,16 +68,18 @@ internal fun RecordingSettings(
     var days by remember(state.days, agreed) { mutableIntStateOf(state.days) }
     var confirm by remember(selected, days) { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var query by remember(agreed) { mutableStateOf("") }
-    val editing = state.recording || agreed && state.access || state.targets.isNotEmpty() && !agreed
+    val returning = !state.recording && state.targets.isNotEmpty() && !agreed
+    var manage by remember(returning, state.targets, state.days) { mutableStateOf(false) }
+    val editing = state.recording || agreed && state.access || returning && manage
     val candidates = remember(state.candidates, state.targets, agreed, state.recording, query) {
         state.candidates.filterKeys { state.recording || agreed || it in state.targets }
             .toList().filter { (pkg, label) -> label.contains(query, true) || pkg.contains(query, true) }
             .sortedBy { it.second }
     }
-    val starting = agreed && !state.recording
+    val starting = !state.recording && (agreed || returning && !manage)
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(state.revision) {
-        if (saving && (state.failed || state.stale)) saving = false
+        if (saving && (state.failed || state.stale || (starting && !state.connected))) saving = false
         if (saving && state.targets == selected && state.days == days && (!starting || state.recording)) {
             saving = false
             done()
@@ -102,7 +104,7 @@ internal fun RecordingSettings(
             Button(onClick = { save() }, modifier = Modifier.fillMaxWidth(), enabled = !saving && !state.failed &&
                 if (starting) selected.isNotEmpty() && state.connected && state.access
                 else selected != state.targets || days != state.days) {
-                Text(if (starting) "記録を始める" else if (selected.isEmpty()) "対象をすべて外して停止" else "設定を保存")
+                Text(if (starting && state.targets.isNotEmpty()) "変更して記録を再開" else if (starting) "記録を始める" else if (selected.isEmpty()) "対象をすべて外して停止" else if (manage) "停止したまま保存" else "設定を保存")
             }
             if (starting) TextButton(onClick = cancel) { Text("キャンセル") }
         }
@@ -122,7 +124,53 @@ internal fun RecordingSettings(
                     Text("停止後も記録は期限まで残ります。端末の通知アクセスは別途解除できます。")
                     OutlinedButton(onClick = { store.stop() }) { Text("記録を停止") }
                 }
-                if (!state.recording && !agreed) item {
+                if (returning) {
+                    item {
+                        Text(if (manage) "停止したまま設定を変更" else "前回の記録設定",
+                            style = MaterialTheme.typography.titleMedium)
+                        if (!manage) {
+                            Text("対象 ${state.targets.size}アプリ・本文あり ${state.targets.values.count { it }}・保存${state.days}日")
+                            Text("再開後の新しい通知から記録します。停止中の通知は取り込めません。")
+                        }
+                    }
+                    if (!manage) {
+                        items(state.targets.toList()) { (pkg, body) ->
+                            Column {
+                                Text(state.candidates[pkg] ?: pkg, style = MaterialTheme.typography.titleSmall)
+                                Text(pkg, style = MaterialTheme.typography.bodySmall)
+                                Text(if (body) "タイトルと本文も保存" else "タイトルと本文は保存しない")
+                            }
+                        }
+                        item {
+                            Text("通知アクセスでは対象外の通知も届きます。保存は選んだアプリだけです。本文には認証コードなどが含まれる場合があります。")
+                            when {
+                                !state.access -> Text("端末で通知アクセスを許可し、戻ってから再開してください。")
+                                !state.connected || state.failed -> Text("接続と記録状態を確認してください。")
+                            }
+                            if (state.access && (!state.connected || state.failed)) {
+                                TextButton(onClick = { store.refresh() }) { Text("接続を再確認") }
+                            }
+                            Button(onClick = { save() }, modifier = Modifier.fillMaxWidth(),
+                                enabled = !saving && !state.failed && state.connected && state.access) {
+                                Text("内容を確認して再開")
+                            }
+                            OutlinedButton(onClick = agree, enabled = !saving && state.access) {
+                                Text("対象や期間を変更して再開")
+                            }
+                            TextButton(onClick = cancel, enabled = !saving) { Text("今はしない") }
+                        }
+                    }
+                    item {
+                        TextButton(onClick = {
+                            selected = state.targets
+                            days = state.days
+                            manage = !manage
+                        }, enabled = !saving) {
+                            Text(if (manage) "変更せず再開の確認に戻る" else "停止したまま設定を変更")
+                        }
+                    }
+                }
+                if (!state.recording && !agreed && !returning) item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         var details by remember { mutableStateOf(false) }
                         Text("消した通知をあとから探せます", style = MaterialTheme.typography.titleMedium)
@@ -145,8 +193,8 @@ internal fun RecordingSettings(
                     AccessSettings()
                     TextButton(onClick = cancel) { Text("キャンセル") }
                 }
-                if (state.access && !agreed) item {
-                    Text("アクセスを取り消すには端末の設定を開きます。")
+                if ((state.access || returning) && !agreed) item {
+                    if (state.access) Text("アクセスを取り消すには端末の設定を開きます。")
                     AccessSettings()
                 }
                 if (!agreed) item {

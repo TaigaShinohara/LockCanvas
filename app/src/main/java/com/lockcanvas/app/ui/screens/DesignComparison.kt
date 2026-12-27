@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.model.CanvasDesign
+import com.lockcanvas.app.model.PresetDesigns
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.isFullBackground
@@ -123,7 +124,9 @@ internal fun DesignComparison(
             FilterChip(!showAfter, { showAfter = false }, { Text(beforeLabel) }, modifier = Modifier.weight(1f))
             FilterChip(showAfter, { showAfter = true }, { Text(afterLabel) }, modifier = Modifier.weight(1f))
         }
-        if (active.updatedAtEpochMs > 0L) {
+        if (active.id in PresetDesigns.ids) {
+            Text("標準テンプレート", style = MaterialTheme.typography.bodySmall)
+        } else if (active.updatedAtEpochMs > 0L) {
             val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
                 .format(Date(active.updatedAtEpochMs))
             Text("保存日時　$time", style = MaterialTheme.typography.bodySmall)
