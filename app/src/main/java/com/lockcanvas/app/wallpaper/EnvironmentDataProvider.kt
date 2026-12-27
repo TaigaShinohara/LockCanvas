@@ -68,6 +68,21 @@ internal object EnvironmentDataProvider {
             return snapshot.copy(
                 weatherKind = currentWeather?.kind ?: DynamicDataSnapshot.WEATHER_UNKNOWN,
                 weatherTempText = currentWeather?.tempText.orEmpty(),
+                lockEvent = currentEvent?.let {
+                    val start = Instant.ofEpochMilli(it.startsAt).atZone(ZoneId.systemDefault())
+                    DynamicDataSnapshot.LockEvent(
+                        date = "${start.monthValue}/${start.dayOfMonth}",
+                        time = if (it.allDay) "終日" else String.format(
+                            java.util.Locale.ROOT, "%02d:%02d",
+                            start.hour, start.minute,
+                        ),
+                        title = it.title?.takeIf { OptionalFeature.CALENDAR_TITLES in enabled }.orEmpty(),
+                    )
+                } ?: DynamicDataSnapshot.LockEvent(
+                    date = "",
+                    time = if (OptionalFeature.WALLPAPER_CALENDAR in enabled) "予定なし" else "表示オフ",
+                    title = "",
+                ),
                 nextEventText = currentEvent?.describe(OptionalFeature.CALENDAR_TITLES in enabled)
                     ?: context.getString(
                         if (OptionalFeature.WALLPAPER_CALENDAR in enabled) R.string.event_none

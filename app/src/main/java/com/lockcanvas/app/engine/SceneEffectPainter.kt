@@ -97,6 +97,8 @@ class SceneEffectPainter internal constructor(
         val hour = snapshot.hourFraction
         val topColor = SkyPalette.topColor(hour)
         val bottomColor = SkyPalette.bottomColor(hour)
+        // Snow and stars share this paint and may leave it translucent on the next frame.
+        paint.alpha = 255
         paint.shader = gradients.linear(0f, 0f, 0f, h, topColor, bottomColor)
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
