@@ -38,7 +38,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 private val Context.lockCanvasDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lock_canvas_designs",
-    produceMigrations = { listOf(PresetCatalogMigration, ProtectTemplates) },
+    produceMigrations = { listOf(PresetCatalogMigration, ProtectTemplates, RefreshAurora) },
 )
 
 val LockCanvasJson: Json = Json {
@@ -298,7 +298,7 @@ internal object ProtectTemplates : DataMigration<Preferences> {
         }
         val active = prefs[ACTIVE_DESIGN_ID_KEY] ?: PresetDesigns.defaultDesign().id
         for (design in stored.designs) {
-            val original = originals[design.id]
+            val original = if (design == PresetDesigns.originalAurora()) design else originals[design.id]
             if (original == null) {
                 result += design
             } else if (design.copy(updatedAtEpochMs = original.updatedAtEpochMs) != original) {
@@ -317,6 +317,33 @@ internal object ProtectTemplates : DataMigration<Preferences> {
         result += originals.values.filterNot { it.id in reserved }
         if (prefs[DESIGNS_JSON_KEY] != null && result != stored.designs) prefs.writeDesigns(result)
         prefs[done] = true
+        return prefs
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+/** Replace only the shipped template. Keep an explicitly selected or pending
+ * version intact, so updating the app does not silently restyle that wallpaper. */
+internal object RefreshAurora : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[DESIGNS_JSON_KEY]?.contains(PresetDesigns.ID_MINIMAL_CLOCK) == true &&
+            decodeStoredDesigns(currentData[DESIGNS_JSON_KEY]).designs.contains(PresetDesigns.originalAurora())
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        if (!shouldMigrate(currentData)) return currentData
+        val old = PresetDesigns.originalAurora()
+        val prefs = currentData.toMutablePreferences()
+        val stored = decodeStoredDesigns(currentData[DESIGNS_JSON_KEY])
+        val designs = stored.designs.map { if (it == old) PresetDesigns.defaultDesign() else it }.toMutableList()
+        val references = listOf(ACTIVE_DESIGN_ID_KEY, PENDING_WALLPAPER_ID, PREVIOUS_WALLPAPER_ID)
+            .filter { prefs[it] == old.id }
+        if (references.isNotEmpty()) {
+            val copy = old.copy(id = "design_${UUID.randomUUID()}", name = "${old.name}（以前の配置）")
+            designs.add(0, copy)
+            references.forEach { prefs[it] = copy.id }
+        }
+        prefs.writeDesigns(designs)
         return prefs
     }
 

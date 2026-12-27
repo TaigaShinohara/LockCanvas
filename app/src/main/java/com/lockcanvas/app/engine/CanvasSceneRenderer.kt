@@ -204,7 +204,7 @@ class CanvasSceneRenderer(
                 is AnalogClockElement -> drawAnalogClock(canvas, width, unitScale, element, snapshot)
             }
             if (lockProbe != null && element !is TextElement && !element.isBackdrop()) {
-                lockProbe?.bounds(canvas, elementBounds, if (element is AnalogClockElement) element.id else null)
+                lockProbe?.bounds(canvas, elementBounds, element.id, obstacle = element is AnalogClockElement)
             }
             frameAlpha = 1f
             frameHue = 0f

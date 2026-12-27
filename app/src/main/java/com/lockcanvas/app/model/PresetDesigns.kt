@@ -31,7 +31,38 @@ object PresetDesigns {
 
     fun defaultDesign(): CanvasDesign = minimalClockAndBattery()
 
-    fun minimalClockAndBattery(): CanvasDesign = CanvasDesign(
+    // Keep the date and percentage legible inside the narrow area beside the
+    // Pixel sensor. The thin bar no longer repeats the same number on its fill.
+    fun minimalClockAndBattery(): CanvasDesign {
+        val previous = originalAurora()
+        return previous.copy(
+            elements = previous.elements.map { part ->
+                when (part) {
+                    is ShapeElement -> part.copy(widthFraction = .332f, heightFraction = .064f,
+                        fillColorArgb = 0xF5101435, cornerRadiusDp = 14f, strokeWidthDp = 1f)
+                    is TextElement -> when (part.id) {
+                        "min_date" -> part.copy(yFraction = .780f, text = "{month}月{day}日",
+                            fontSizeSp = 20f, colorArgb = 0xFFFFFFFF, bold = true)
+                        "min_status" -> part.copy(yFraction = .806f, text = "電池 {battery}",
+                            fontSizeSp = 19f, colorArgb = 0xFFBBF7FF)
+                        else -> part
+                    }
+                    is BatteryGaugeElement -> part.copy(yFraction = .821f, widthFraction = .244f,
+                        heightFraction = .005f, showLabel = false)
+                    else -> part
+                }
+            },
+            rules = previous.rules.map {
+                if (it.id == "min_rule_low_battery") it.copy(
+                    action = RuleAction.OverrideElementText("min_status", "残り {battery}"),
+                ) else it
+            } + ConditionalRule("min_charging", "充電中は残量と充電状態を表示", true,
+                RuleCondition.IsCharging, RuleAction.OverrideElementText("min_status", "充電中 {battery}")),
+        )
+    }
+
+    // Exact reference for recognizing an untouched pre-20 catalog entry.
+    internal fun originalAurora(): CanvasDesign = CanvasDesign(
         id = ID_MINIMAL_CLOCK,
         name = "オーロラガラス",
         backgroundColorArgb = 0xFF0B1030,

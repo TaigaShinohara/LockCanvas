@@ -6,12 +6,31 @@ import kotlin.math.roundToInt
 
 internal data class CaptionTarget(val element: TextElement, val label: String, val location: String)
 
+private val fieldNames = mapOf(
+    "time" to "時刻", "date" to "日付", "weekday" to "曜日", "battery" to "電池残量",
+    "charging_status" to "充電状態", "weather_temp" to "気温", "next_event" to "次の予定",
+    "countdown" to "予定までの時間", "hour" to "時", "minute" to "分", "second" to "秒",
+    "year" to "年", "month" to "月", "day" to "日", "day_progress" to "今日の進み具合",
+    "year_progress" to "今年の進み具合", "year_left" to "今年の残り日数", "greeting" to "あいさつ",
+)
+private val fieldPattern = Regex("""[{]([a-z_]+)[}]""")
+
+internal fun captionName(element: TextElement): String {
+    if (!element.dynamicTemplate) return element.text
+    val names = fieldPattern.findAll(element.text).mapNotNull { fieldNames[it.groupValues[1]] }.distinct().toList()
+    return when {
+        names.isEmpty() -> element.text
+        element.text == "{month}月{day}日" -> "日付"
+        else -> names.joinToString("・")
+    }
+}
+
 internal fun captionTargets(elements: List<TextElement>): List<CaptionTarget> {
     // The renderer paints higher layers (and later elements on ties) in front.
     val targets = elements.asReversed().sortedWith(
         compareBy<TextElement> { it.yFraction }.thenBy { it.xFraction }.thenByDescending { it.zIndex },
     ).map { element ->
-        val text = element.text.lineSequence().joinToString(" ").trim().ifEmpty { "空の文字" }
+        val text = captionName(element).lineSequence().joinToString(" ").trim().ifEmpty { "空の文字" }
         val label = if (text.length > 20) text.take(19) + "…" else text
         CaptionTarget(element, label, captionArea(element))
     }

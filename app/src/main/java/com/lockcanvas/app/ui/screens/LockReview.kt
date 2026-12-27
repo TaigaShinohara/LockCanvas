@@ -28,10 +28,13 @@ import com.lockcanvas.app.engine.CanvasSceneRenderer
 import com.lockcanvas.app.engine.LockCondition
 import com.lockcanvas.app.engine.LockPart
 import com.lockcanvas.app.engine.LockReport
+import com.lockcanvas.app.engine.TextReading
 import com.lockcanvas.app.engine.RuleEvaluator
 import com.lockcanvas.app.engine.TemplateFormatter
 import com.lockcanvas.app.engine.WallpaperSurface
 import com.lockcanvas.app.engine.inspectLock
+import com.lockcanvas.app.model.BatteryGaugeElement
+import com.lockcanvas.app.model.GaugeSource
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.ImageElement
@@ -41,6 +44,33 @@ import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** Compare the same frozen scene across all six overlays, including the ones
+ * the user is not currently looking at. A different part hidden by the same
+ * notification is still a new collision. */
+internal fun LockReport.changesFrom(before: LockReport): Pair<List<String>, List<String>> {
+    fun differences(from: LockReport, to: LockReport) = buildList {
+        val added = LockCondition.all.associateWith { condition ->
+            (to.collisions[condition].orEmpty() - from.collisions[condition].orEmpty()).map { it.second }
+        }.filterValues { it.isNotEmpty() }
+        if (added.isNotEmpty()) {
+            val parts = added.values.flatten().distinct().joinToString("・") { it.label }
+            add("${added.size}通りで${parts}との重なり")
+        }
+        if (!from.clipped && to.clipped) add("画面端での切れ")
+        val shared = from.readings.map { it.id }.intersect(to.readings.map { it.id }.toSet())
+        fun newlyAffected(test: (TextReading) -> Boolean): Boolean {
+            val previous = from.readings.filter(test).mapTo(mutableSetOf()) { it.id }
+            return to.readings.any { it.id in shared && it.id !in previous && test(it) }
+        }
+        if (newlyAffected { it.small }) add("小さすぎる文字")
+        if (newlyAffected { it.faint }) add("背景に紛れる文字")
+        if (to.clockContrast.any { (large, value) ->
+                value != null && value < 4.5 && (from.clockContrast[large] ?: 0.0) >= 4.5
+            }) add("背景に紛れる時計")
+    }
+    return differences(this, before) to differences(before, this)
+}
 
 internal data class ReviewOption(val label: String, val design: CanvasDesign)
 
@@ -184,15 +214,25 @@ internal fun LockReviewDialog(
     val frame = if (framing && report != null && photo != null && aspect != null && photo.supportsFraming()) {
         rememberFraming(original, photo, aspect, viewport.aspect, report.regions)
     } else null
-    val options = if (framing) frame?.options.orEmpty() else remember(original, snapshot, report) {
+    val proposals = if (framing) frame?.options.orEmpty() else remember(original, snapshot, report) {
         readabilityOptions(original, snapshot, report?.images?.keys.orEmpty())
     }
+    val layout = proposals.firstOrNull { it.design.roomyLockContent != original.roomyLockContent }
+    val layoutResult = layout?.let { rememberReport(it.design, snapshot, charging, viewport).value }
+    val layoutChanges = if (report != null) layoutResult?.getOrNull()?.changesFrom(report) else null
+    val excluded = layoutChanges?.second.orEmpty()
+    val options = proposals.filter { it != layout || (layoutChanges != null && excluded.isEmpty()) }
     // Loading image metadata may add another option. Keep the user's pick.
     var selection by remember(original) { mutableStateOf<CanvasDesign?>(null) }
     val chosen = options.indexOfFirst { it.design == selection }.coerceAtLeast(0)
     val candidate = options.getOrNull(chosen)?.design ?: original
-    val activeReport = if (candidate == original || framing) base
-        else rememberReport(candidate, snapshot, charging, viewport).value
+    val activeReport = when (candidate) {
+        original -> base
+        layout?.design -> layoutResult
+        else -> rememberReport(candidate, snapshot, charging, viewport).value
+    }
+    val changes = if (report != null && candidate != original)
+        activeReport?.getOrNull()?.changesFrom(report) else null
     val scene: DrawScope.() -> Unit = {
         val native = drawContext.canvas.nativeCanvas
         val checkpoint = native.save()
@@ -244,6 +284,9 @@ internal fun LockReviewDialog(
                     ReadingSummary(activeReport.getOrThrow(), example.condition, candidate)
                 }
                 LockExamplePicker(example)
+                if (excluded.isNotEmpty()) {
+                    Text("「${layout?.label}」は候補から外しました。6通りを比べると、${excluded.joinToString("、")}が増えます。")
+                }
                 if (options.size > 1) {
                     Text("比べる", style = MaterialTheme.typography.titleSmall)
                     Column(Modifier.fillMaxWidth().selectableGroup()) {
@@ -259,8 +302,16 @@ internal fun LockReviewDialog(
                             }
                         }
                     }
+                    if (changes != null) {
+                        val (better, worse) = changes
+                        if (better.isNotEmpty()) Text("改善する点　" + better.joinToString("、"))
+                        if (worse.isNotEmpty()) Text("悪化する点　" + worse.joinToString("、") + "。別の案を選んでください。")
+                        if (worse.isEmpty() && better.isEmpty()) Text("6通りの見本で警告の増減はありません。")
+                    }
                     Text(
                         when {
+                            candidate.hideOnLockScreen && !original.hideOnLockScreen ->
+                                "ロック画面では文字やゲージがすべて非表示になります。"
                             candidate.elements != original.elements ->
                                 "影や写真の変更はホームと共通です。採用後も「元に戻す」1回で戻せます。"
                             else -> "採用するまで作品は変わりません。採用後も「元に戻す」1回で戻せます。"
@@ -269,7 +320,7 @@ internal fun LockReviewDialog(
                     )
                     Button(
                         onClick = { onClose(candidate, false) },
-                        enabled = candidate != original,
+                        enabled = changes != null && changes.second.isEmpty(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("この案を採用") }
                 }
@@ -303,14 +354,10 @@ internal val LockPart.label get() = when (this) {
 private fun ReadingSummary(report: LockReport, condition: LockCondition, design: CanvasDesign) {
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 } }
     val overlaps = report.overlaps[condition].orEmpty()
-    val sizes = report.readings.filter { it.small }.map { it.id }.distinct()
-    val contrast = report.readings.filter { it.faint }.map { it.id }.distinct()
     val clock = report.clockContrast[condition.large]
     val warnings = buildList {
         if (overlaps.isNotEmpty()) add("作品が${overlaps.joinToString("・") { it.label }}と重なる可能性")
         if (report.clipped) add("画面や表示枠の端で切れる可能性")
-        if (sizes.isNotEmpty()) add("14sp未満の文字が${sizes.size}か所")
-        if (contrast.isNotEmpty()) add("背景との明暗比が4.5未満の文字が${contrast.size}か所")
         if (clock != null && clock < 4.5) add("白い時計の例が背景に紛れる可能性")
     }
     Column(
@@ -319,10 +366,36 @@ private fun ReadingSummary(report: LockReport, condition: LockCondition, design:
     ) {
         if (warnings.isNotEmpty()) Text(warnings.joinToString("。"), style = MaterialTheme.typography.titleSmall)
         if (report.incomplete || clock == null) Text("一部を測れません。実機で確認してください。")
-        if (warnings.isEmpty() && !report.incomplete && clock != null) Text("この見本では目安を下回る文字や重なりは見つかりませんでした。")
+        if (warnings.isEmpty() && report.readings.none { it.small || it.faint } && !report.incomplete && clock != null) Text("この見本では目安を下回る文字や重なりは見つかりませんでした。")
         val captions = captionTargets(design.elements.filterIsInstance<TextElement>()).associateBy { it.element.id }
-        report.readings.groupBy { it.id }.forEach { (id, lines) ->
-            val label = captions[id]?.let { "「${it.label}」・${it.location}" } ?: "ゲージ"
+        val groups = report.readings.groupBy { it.id }
+        val gauges = design.elements.filterIsInstance<BatteryGaugeElement>().associateBy { it.id }
+        fun label(id: String) = captions[id]?.let { "${it.label}（${it.location}）" } ?: when (gauges[id]?.source) {
+            GaugeSource.BATTERY -> "電池残量のゲージ"
+            GaugeSource.DAY_PROGRESS -> "今日の進み具合のゲージ"
+            GaugeSource.YEAR_PROGRESS -> "今年の進み具合のゲージ"
+            GaugeSource.HOUR_PROGRESS -> "1時間の進み具合のゲージ"
+            GaugeSource.MINUTE_PROGRESS -> "1分の進み具合のゲージ"
+            null -> "文字"
+        }
+        groups.forEach { (id, lines) ->
+            val small = lines.any { it.small }
+            val faint = lines.any { it.faint }
+            val action = when {
+                small && faint -> "文字が小さく、背景に紛れています。文字を大きくし、背景と違う明るさの色を選んでください。"
+                small -> "文字が小さいため、文字を大きくするか表示項目を減らしてください。"
+                faint -> "背景に紛れています。文字の色か背景の明るさを変えてください。"
+                else -> return@forEach
+            }
+            Text("${label(id)}　$action")
+        }
+        var details by remember { mutableStateOf(false) }
+        if (groups.isNotEmpty()) TextButton(onClick = { details = !details }) {
+            Text(if (details) "数値を閉じる" else "文字サイズと明暗比を見る")
+        }
+        if (details) Text("目安は文字サイズ14sp以上、背景との明暗比4.5以上です。")
+        if (details) groups.forEach { (id, lines) ->
+            val label = label(id)
             val minSize = format.format(lines.minOf { it.sizeSp })
             val ratio = lines.mapNotNull { it.contrast }.minOrNull()?.let { format.format(it) } ?: "不明"
             Text("$label　最小${minSize}sp・明暗比 $ratio", style = MaterialTheme.typography.bodyMedium)

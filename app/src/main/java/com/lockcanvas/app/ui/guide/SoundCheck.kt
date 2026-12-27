@@ -19,7 +19,11 @@ internal fun Context.trackGuide(purpose: String?) {
 }
 
 @Composable
-internal fun SoundCheck(finish: () -> Unit) {
+internal fun SoundCheck(
+    prompt: String = "次に同じ種類の通知が来たとき、音と振動を確認してください。",
+    advice: String = "広告と配達が同じ種類なら、アプリ内の配信設定で分けられるか確認しましょう。",
+    finish: () -> Unit,
+) {
     var more by remember { mutableStateOf(false) }
     var later by remember { mutableStateOf(false) }
     if (later) {
@@ -27,8 +31,8 @@ internal fun SoundCheck(finish: () -> Unit) {
         return
     }
     Column {
-        Text("次に同じ通知が来たとき、音と振動を確認してください。")
-        if (more) Text("同じ設定をもう一度確認してください。広告と配達が同じ種類なら、アプリ内の配信設定で分けられるか確認しましょう。")
+        Text(prompt)
+        if (more) Text(advice)
         FlowRow {
             TextButton(onClick = finish) { Text("確認できた") }
             TextButton(onClick = { more = true }) { Text("まだ気になる") }
