@@ -38,6 +38,7 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class CanvasSceneRenderer(
@@ -142,7 +143,8 @@ class CanvasSceneRenderer(
             if (lowerShadePending && element.zIndex >= CatalogLock.PANEL) {
                 // Over the artwork and its particles, but never over the captions.
                 lowerShadePending = false
-                drawLowerShade(canvas, width, height, source!!, snapshot)
+                drawLowerClockShade(canvas, width, height, source!!, snapshot)
+                drawLowerShade(canvas, width, height, source, snapshot)
             }
             canvas.save()
             if (!element.isBackdrop()) {
@@ -239,9 +241,11 @@ class CanvasSceneRenderer(
 
         if (source != null) {
             // Keep the white system clock readable over a bright sky or photo.
-            val end = height * .54f
+            val end = clockShadeEnd(height)
+            val shade = CatalogLock.shade(source)
+            val lower = clockShade(source, snapshot)
             bgPaint.shader = gradients.softFade(
-                height * .36f, end, CatalogLock.shade(source), ColorUtils.setAlphaComponent(CatalogLock.shade(source), 0),
+                height * .36f, end, shade, lower ?: ColorUtils.setAlphaComponent(shade, 0),
             )
             bgPaint.alpha = 255
             canvas.drawRect(0f, 0f, width.toFloat(), end, bgPaint)
@@ -259,6 +263,34 @@ class CanvasSceneRenderer(
         if (showSafeAreaGuides) {
             drawSafeAreaGuides(canvas, width, height, unitScale)
         }
+    }
+
+    private var clockShadeSource: String? = null
+    private var clockShade: Int? = null
+
+    /** The two-row clock was measured on Pixel, and these tones never change with the data. */
+    private fun clockShade(source: String, data: DynamicDataSnapshot): Int? {
+        if (!(lockProbe?.pixel ?: PixelLockLayout.enabled)) return null
+        if (source != clockShadeSource) {
+            clockShadeSource = source
+            clockShade = CatalogLock.clockShade(source, data)
+        }
+        return clockShade
+    }
+
+    /** On a whole pixel, so the two parts of the clock's shade meet without a line. */
+    private fun clockShadeEnd(height: Int) = (height * .54f).roundToInt().toFloat()
+
+    /** Carry the clock's shade past its second row and the date, then let the artwork back in. */
+    private fun drawLowerClockShade(canvas: Canvas, width: Int, height: Int, source: String, data: DynamicDataSnapshot) {
+        val shade = clockShade(source, data) ?: return
+        val bottom = height * CatalogLock.TWO_ROW_FADE_END
+        bgPaint.shader = gradients.softFade(
+            height * CatalogLock.TWO_ROW_BOTTOM, bottom, shade, ColorUtils.setAlphaComponent(shade, 0),
+        )
+        bgPaint.alpha = 255
+        canvas.drawRect(0f, clockShadeEnd(height), width.toFloat(), bottom, bgPaint)
+        bgPaint.shader = null
     }
 
     private var lowerTone: LowerTone? = null

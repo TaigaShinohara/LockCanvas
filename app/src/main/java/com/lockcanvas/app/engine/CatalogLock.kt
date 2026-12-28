@@ -46,10 +46,26 @@ internal object CatalogLock {
         else -> null
     }
 
+    /**
+     * Without notifications Android's large clock takes two rows, with the date below them.
+     * Measured on Pixel. These bright artworks stay dark enough until that date ends.
+     */
+    const val TWO_ROW_BOTTOM = .64f
+    const val TWO_ROW_FADE_END = .77f
+
+    /** The artwork's own dark tone behind the lower clock row, or null where it is left alone. */
+    fun clockShade(source: String, data: DynamicDataSnapshot): Int? = when (source) {
+        // Android tints the clock from the artwork, so it is a little darker than white.
+        Classic.ID_PAPER_INK, Showcase.ID_PETAL_LETTER -> 5.8
+        // Its brightest colour is a small area, so less is enough and the sunset stays visible.
+        Classic.ID_SUNSET_GRADIENT -> 5.0
+        else -> null
+    }?.let { target -> lowerTone(source, data)?.let { lowerShade(it, target) } }
+
     /** Smallest strength, in steps of 1/32, that keeps white text readable. 0 leaves art alone. */
-    fun lowerShade(tone: LowerTone): Int {
+    fun lowerShade(tone: LowerTone, target: Double = 5.2): Int {
         val step = (0..32).firstOrNull {
-            ColorUtils.calculateContrast(Color.WHITE, ColorUtils.blendARGB(tone.backdrop, tone.tint, it / 32f)) >= 5.2
+            ColorUtils.calculateContrast(Color.WHITE, ColorUtils.blendARGB(tone.backdrop, tone.tint, it / 32f)) >= target
         } ?: 32
         return ColorUtils.setAlphaComponent(tone.tint, step * 255 / 32)
     }

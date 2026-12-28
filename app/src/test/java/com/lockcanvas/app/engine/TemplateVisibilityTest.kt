@@ -8,6 +8,7 @@ import com.lockcanvas.app.data.OptionalFeature
 import com.lockcanvas.app.model.CanvasDesign
 import com.lockcanvas.app.model.DynamicDataSnapshot
 import com.lockcanvas.app.model.PresetDesigns
+import com.lockcanvas.app.model.ShowcasePresets
 import com.lockcanvas.app.model.TextElement
 import com.lockcanvas.app.ui.screens.changesFrom
 import com.lockcanvas.app.wallpaper.EnvironmentDataProvider
@@ -178,6 +179,37 @@ class TemplateVisibilityTest {
                 File(folder, "${design.name}-$hour-${if (condition.large) "L" else "S"}${condition.count}.png")
                     .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
+            renderer.clearImageCache()
+        }
+        bitmap.recycle()
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /** Pixel draws the large clock in two rows, then the date, in a pale tint of the artwork. */
+    @Test fun twoRowClockOnBrightArtwork() {
+        val folder = File("build/lock-renders").apply { mkdirs() }
+        val width = 540
+        val height = 1205
+        val clock = Color.rgb(249, 226, 215)
+        val bright = setOf(PresetDesigns.ID_PAPER_INK, ShowcasePresets.ID_PETAL_LETTER, PresetDesigns.ID_SUNSET_GRADIENT)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val failures = mutableListOf<String>()
+        fun low(top: Float, bottom: Float) = buildList {
+            for (y in (top * height).toInt()..(bottom * height).toInt() step 2) for (x in width / 8..width * 7 / 8 step 3)
+                add(ColorUtils.calculateContrast(clock, bitmap.getPixel(x, y)))
+        }.sorted().let { it[it.size / 100] }
+        for (design in everyTemplate) {
+            for (hour in listOf(8, 12, 16, 22)) for (step in 0..3) {
+                renderer.lockProbe = LockProbe(bitmap, pixelSp, true)
+                renderer.drawScene(Canvas(bitmap), width, height, design, day.copy(hourOfDay = hour),
+                    animationTimeSec = 2f + step * 4.3f, showMissingImagePlaceholder = false, surface = WallpaperSurface.LOCK)
+                renderer.lockProbe = null
+                val rows = listOf(low(.255f, .42f), low(.425f, .60f), low(.60f, CatalogLock.TWO_ROW_BOTTOM))
+                if (step == 0) println("TWOROW ${design.name} ${hour}h $rows")
+                if (design.id in bright && rows.any { it < 4.5 }) failures += "${design.name} $hour $rows"
+            }
+            File(folder, "tworow-${design.name}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertEquals(design.name, design.id in bright, CatalogLock.clockShade(design.id, day) != null)
             renderer.clearImageCache()
         }
         bitmap.recycle()
